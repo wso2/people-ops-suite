@@ -401,6 +401,8 @@ public type LeadBackfillCandidate record {|
 # + leadCompany - Lead's company, for display
 # + description - Description the AM typed on the add-on's review card
 # + linkedBy - Email of the AM who clicked Link
+# + updatedOn - When the choice was last written (`YYYY-MM-DD HH:MM:SS.ffffff`), set on read;
+# the delete matches it so a newer choice is not removed
 public type PendingMeetingLink record {|
     string meetingCode;
     string? meetingType = ();
@@ -412,4 +414,5 @@ public type PendingMeetingLink record {|
     string? leadCompany = ();
     string? description = ();
     string? linkedBy = ();
+    string? updatedOn = ();
 |};

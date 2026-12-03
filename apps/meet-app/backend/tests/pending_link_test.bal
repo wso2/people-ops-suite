@@ -102,3 +102,12 @@ function testNoPendingLinkLeavesTheEventAsItIs() {
     LinkFields fromEvent = {accountId: "001A", accountName: "Acme"};
     test:assertEquals(mergeLinkFields(fromEvent, ()), fromEvent);
 }
+
+@test:Config
+function testARequestNeedsADealAccountOrLead() {
+    test:assertFalse(hasLinkTarget({meetingType: "internal"}));
+    test:assertFalse(hasLinkTarget({opportunityId: "  ", accountId: "", leadId: ()}));
+    test:assertTrue(hasLinkTarget({opportunityId: "006A"}));
+    test:assertTrue(hasLinkTarget({accountId: "001A"}));
+    test:assertTrue(hasLinkTarget({leadId: "00QA"}));
+}

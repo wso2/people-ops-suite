@@ -159,8 +159,7 @@ clientSecret = ""
     # the Choreo gateway with OAuth2; the gateway checks the add-on's Asgardeo token.
     echoAddonListenerPort = 9095
     # Client ids of the add-on's Asgardeo client-credentials app (the `azp` / `client_id` of
-    # its token). Empty = the listener answers 503, 
-     it is off until this is set.
+    # its token). Empty = the listener answers 503, so it is off until this is set.
     echoAddonAllowedClients = []
 
     # Pub/Sub push authentication for the /meet-artifacts (9091) endpoint. This endpoint is

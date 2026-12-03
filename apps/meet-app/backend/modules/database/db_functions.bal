@@ -457,12 +457,12 @@ public isolated function getPendingMeetingLink(string meetingCode) returns Pendi
     return result;
 }
 
-# Deletes the AM's link choice for a Meet code.
+# Deletes the AM's link choice for a Meet code, only if it is still the version that was read.
 #
-# + meetingCode - Meet code from the link
+# + link - The choice as read by `getPendingMeetingLink`
 # + return - Error if the write fails
-public isolated function deletePendingMeetingLink(string meetingCode) returns error? {
-    _ = check databaseClient->execute(deletePendingMeetingLinkQuery(meetingCode));
+public isolated function deletePendingMeetingLink(PendingMeetingLink link) returns error? {
+    _ = check databaseClient->execute(deletePendingMeetingLinkQuery(link));
 }
 
 # Deletes link choices not written for `days` days and never matched to a saved event.

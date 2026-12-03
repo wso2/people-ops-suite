@@ -312,9 +312,10 @@ isolated function registerEventIfRelevant(json event) returns error? {
     // The choice is on the meeting now. Later notifications for this event find no pending
     // row and pass empty link values, which the registration keeps the stored ones for. A
     // failed delete is only logged: the row is matched to nothing else and the stale-link
-    // cleanup removes it.
+    // cleanup removes it. Only the version read above is deleted, so a choice rewritten in
+    // between is kept for the next notification.
     if pending is database:PendingMeetingLink {
-        error? deleted = database:deletePendingMeetingLink(pending.meetingCode);
+        error? deleted = database:deletePendingMeetingLink(pending);
         if deleted is error {
             log:printError(string `Could not delete the pending link for ${pending.meetingCode}.`, deleted);
         }

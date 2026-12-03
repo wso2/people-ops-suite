@@ -82,7 +82,8 @@ service /echo\-addon on new http:Listener(echoAddonListenerPort) {
     #
     # + assertion - Choreo's backend JWT for the calling client
     # + request - The AM's choice
-    # + return - The link and its Meet code; 400 for a malformed meeting code; 401 for a caller
+    # + return - The link and its Meet code; 400 for a malformed meeting code or no deal,
+    # account or lead; 401 for a caller
     # that is not allowed; 503 while no caller is configured; 500 if the space or the save fails
     resource function post meetings/pending(
             @http:Header {name: "x-jwt-assertion"} string? assertion,
@@ -98,6 +99,11 @@ service /echo\-addon on new http:Listener(echoAddonListenerPort) {
         if caller is error {
             log:printError("Refused an Echo add-on call.", caller);
             return <http:Unauthorized>{body: {message: "Unauthorized."}};
+        }
+        // Checked before a space is created, so a bad request leaves no orphan space and never
+        // overwrites a saved choice with an empty one.
+        if !hasLinkTarget(request) {
+            return <http:BadRequest>{body: {message: "One of opportunityId, accountId or leadId is required."}};
         }
 
         string meetingUri;
@@ -145,6 +151,15 @@ service /echo\-addon on new http:Listener(echoAddonListenerPort) {
         return {meetingUri, meetingCode};
     }
 }
+
+# Whether the request links a deal, account or lead. A call-type-only choice needs no pending
+# row: the event's own properties carry it once saved.
+#
+# + request - The add-on's request
+# + return - True if any of opportunityId, accountId or leadId is non-blank
+isolated function hasLinkTarget(PendingLinkRequest request) returns boolean =>
+    blankToNil(request.opportunityId) is string || blankToNil(request.accountId) is string ||
+        blankToNil(request.leadId) is string;
 
 # Whether a string is a Meet code (`abc-defg-hij`, lowercase).
 #

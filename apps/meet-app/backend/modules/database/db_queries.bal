@@ -980,7 +980,10 @@ isolated function upsertPendingMeetingLinkQuery(PendingMeetingLink link) returns
         lead_id = VALUES(lead_id),
         lead_company = VALUES(lead_company),
         description = VALUES(description),
-        linked_by = VALUES(linked_by)
+        linked_by = VALUES(linked_by),
+        -- Explicit: ON UPDATE only fires when a value changes, and linking the same choice
+        -- again must still count as a fresh write for the stale cleanup and the delete check.
+        updated_on = CURRENT_TIMESTAMP(6)
 `;
 
 # Build query to read the AM's link choice for a Meet code.
@@ -999,19 +1002,23 @@ isolated function getPendingMeetingLinkQuery(string meetingCode) returns sql:Par
         lead_id AS leadId,
         lead_company AS leadCompany,
         description,
-        linked_by AS linkedBy
+        linked_by AS linkedBy,
+        DATE_FORMAT(updated_on, '%Y-%m-%d %H:%i:%s.%f') AS updatedOn
     FROM pending_meeting_link
     WHERE meeting_code = ${meetingCode}
 `;
 
 # Build query to delete the AM's link choice for a Meet code, once the meeting is registered.
+# Only the version that was read is deleted: a choice rewritten in between (a later Link
+# click) has a newer `updated_on` and is kept.
 #
-# + meetingCode - Meet code from the link
+# + link - The choice as it was read, with its `updatedOn`
 # + return - sql:ParameterizedQuery - Delete query for the pending_meeting_link table
-isolated function deletePendingMeetingLinkQuery(string meetingCode) returns sql:ParameterizedQuery =>
+isolated function deletePendingMeetingLinkQuery(PendingMeetingLink link) returns sql:ParameterizedQuery =>
 `
     DELETE FROM pending_meeting_link
-    WHERE meeting_code = ${meetingCode}
+    WHERE meeting_code = ${link.meetingCode}
+        AND DATE_FORMAT(updated_on, '%Y-%m-%d %H:%i:%s.%f') = ${link.updatedOn}
 `;
 
 # Build query to delete link choices that were never matched to a saved event (the draft was
