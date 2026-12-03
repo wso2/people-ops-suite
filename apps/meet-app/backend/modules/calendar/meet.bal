@@ -30,6 +30,23 @@ public isolated function createMeet() returns error|string {
     return error(string `Status: ${meetResponse.statusCode}, Response: ${errorResponseBody.toJsonString()}`);
 }
 
+# Creates a Meet space on the Shared Account with auto-recording on, via CES -- the same
+# call the Echo add-on makes for its "Choreo Labs Meeting" link, so the call is recorded
+# without anyone pressing Record.
+#
+# + return - The space's meeting URI (`https://meet.google.com/xxx-xxxx-xxx`), or error
+public isolated function createArmedMeet() returns string|error {
+    http:Response response = check calendarClient->post(
+            string `/meet/${calendarId}?recordingEnabled=true`, {});
+    if response.statusCode != 200 && response.statusCode != 201 {
+        json|error errorResponseBody = response.getJsonPayload();
+        string detail = errorResponseBody is json ? errorResponseBody.toJsonString() : "<no JSON body>";
+        return error(string `Status: ${response.statusCode}, Response: ${detail}`);
+    }
+    json payload = check response.getJsonPayload();
+    return payload.id.ensureType(string);
+}
+
 # Attaches a Drive file to an existing calendar event as a recording attachment.
 #
 # + salesUser - Email of the event organizer, impersonated for the attach
