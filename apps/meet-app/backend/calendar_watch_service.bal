@@ -252,6 +252,22 @@ isolated function registerEventIfRelevant(json event) returns error? {
         [leadId, leadCompany] = readLeadLink(organizerEventResult);
     }
 
+    // The Echo add-on's Link click saves the AM's choice under the Meet code before the
+    // event is saved (POST /echo-addon/meetings/pending), because an add-on cannot write the
+    // private properties above until after the save -- which used to need the AM to reopen
+    // the event. A read failure is returned so the event is retried rather than registered
+    // without its deal.
+    database:PendingMeetingLink? pending = check database:getPendingMeetingLink(meetingCode.toLowerAscii());
+    LinkFields link = mergeLinkFields({
+        opportunityId,
+        opportunityDetails,
+        meetingType,
+        accountId,
+        accountName,
+        leadId,
+        leadCompany
+    }, pending);
+
     json[] attendees = [];
     json|error attendeesResult = event.attendees;
     if attendeesResult is json[] {
@@ -284,20 +300,75 @@ isolated function registerEventIfRelevant(json event) returns error? {
         externalParticipants: string:'join(", ", ...externalEmails),
         recordingState: database:PENDING,
         driveFileId: (),
-        opportunityId,
-        opportunityDetails,
-        meetingType,
-        accountId,
-        accountName,
-        leadId,
-        leadCompany
+        opportunityId: link.opportunityId,
+        opportunityDetails: link.opportunityDetails,
+        meetingType: link.meetingType,
+        accountId: link.accountId,
+        accountName: link.accountName,
+        leadId: link.leadId,
+        leadCompany: link.leadCompany
     }, SYSTEM_ACTOR);
+
+    // The choice is on the meeting now. Later notifications for this event find no pending
+    // row and pass empty link values, which the registration keeps the stored ones for. A
+    // failed delete is only logged: the row is matched to nothing else and the stale-link
+    // cleanup removes it.
+    if pending is database:PendingMeetingLink {
+        error? deleted = database:deletePendingMeetingLink(pending.meetingCode);
+        if deleted is error {
+            log:printError(string `Could not delete the pending link for ${pending.meetingCode}.`, deleted);
+        }
+    }
 
     // A rep can link the deal, account or lead after the call, once every artifact is already
     // attached. No artifact notification will arrive again to trigger the logging, so check
     // here too. Normally a single read: it returns early unless the meeting is complete, not
     // yet logged and has a target, and its claim stops a call being logged twice.
     logCallActivityIfComplete(spaceName);
+}
+
+# The Salesforce link and call type a meeting is registered with.
+#
+# + opportunityId - Salesforce Opportunity Id
+# + opportunityDetails - Compact JSON snapshot of the deal
+# + meetingType - Call type the AM picked
+# + accountId - Salesforce Account Id
+# + accountName - Account name
+# + leadId - Salesforce Lead Id
+# + leadCompany - Lead's company
+type LinkFields record {|
+    string? opportunityId = ();
+    string? opportunityDetails = ();
+    string? meetingType = ();
+    string? accountId = ();
+    string? accountName = ();
+    string? leadId = ();
+    string? leadCompany = ();
+|};
+
+# Picks the link a meeting is registered with. The event's own private properties win: they
+# are written after the save, so they are the AM's latest choice (e.g. a different deal picked
+# on a reopen). The link saved at the Link click is used only when the event has no deal,
+# account or lead of its own; the event's call type, if it has one, still wins.
+#
+# + fromEvent - The link read from the organizer's copy of the event
+# + pending - The link saved at the add-on's Link click, if any
+# + return - The link to register
+isolated function mergeLinkFields(LinkFields fromEvent, database:PendingMeetingLink? pending) returns LinkFields {
+    boolean eventLinked = fromEvent.opportunityId is string || fromEvent.accountId is string
+        || fromEvent.leadId is string;
+    if pending is () || eventLinked {
+        return fromEvent;
+    }
+    return {
+        opportunityId: pending.opportunityId,
+        opportunityDetails: pending.opportunityId is string ? pending.opportunityDetails : (),
+        meetingType: fromEvent.meetingType ?: pending.meetingType,
+        accountId: pending.accountId,
+        accountName: pending.accountId is string ? pending.accountName : (),
+        leadId: pending.leadId,
+        leadCompany: pending.leadId is string ? pending.leadCompany : ()
+    };
 }
 
 # Reads the lead link the add-on writes for the call type that targets a Salesforce Lead
