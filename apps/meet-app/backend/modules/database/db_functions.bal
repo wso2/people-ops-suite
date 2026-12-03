@@ -436,3 +436,40 @@ public isolated function setMeetingLead(int meetingId, string leadId, string? le
             actor));
     return result.affectedRowCount == 1;
 }
+
+# Saves the AM's link choice for a Meet code, replacing any earlier choice for it.
+#
+# + link - The choice to save
+# + return - Error if the write fails
+public isolated function upsertPendingMeetingLink(PendingMeetingLink link) returns error? {
+    _ = check databaseClient->execute(upsertPendingMeetingLinkQuery(link));
+}
+
+# Reads the AM's link choice for a Meet code.
+#
+# + meetingCode - Meet code from the link
+# + return - The choice, () if none is saved, or Error
+public isolated function getPendingMeetingLink(string meetingCode) returns PendingMeetingLink|error? {
+    PendingMeetingLink|sql:Error result = databaseClient->queryRow(getPendingMeetingLinkQuery(meetingCode));
+    if result is sql:NoRowsError {
+        return;
+    }
+    return result;
+}
+
+# Deletes the AM's link choice for a Meet code.
+#
+# + meetingCode - Meet code from the link
+# + return - Error if the write fails
+public isolated function deletePendingMeetingLink(string meetingCode) returns error? {
+    _ = check databaseClient->execute(deletePendingMeetingLinkQuery(meetingCode));
+}
+
+# Deletes link choices not written for `days` days and never matched to a saved event.
+#
+# + days - Age, in days, after which an unmatched choice is deleted
+# + return - How many were deleted, or Error
+public isolated function deleteStalePendingMeetingLinks(int days) returns int|error {
+    sql:ExecutionResult result = check databaseClient->execute(deleteStalePendingMeetingLinksQuery(days));
+    return result.affectedRowCount ?: 0;
+}
