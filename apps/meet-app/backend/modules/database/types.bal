@@ -387,3 +387,29 @@ public type LeadBackfillCandidate record {|
     string organizer;
     string startTime;
 |};
+
+# [Database] The AM's link choice, saved by the Echo add-on's Link click before the event is
+# saved, keyed by the Meet code. The calendar watch copies it onto the `meeting` row.
+#
+# + meetingCode - Meet code from the link, e.g. `abc-defg-hij`
+# + meetingType - Call type the AM picked; lands in `meeting_type`
+# + opportunityId - Salesforce Opportunity Id, for a deal link
+# + opportunityDetails - Compact JSON snapshot of the deal, as a raw JSON string
+# + accountId - Salesforce Account Id
+# + accountName - Account name, for display
+# + leadId - Salesforce Lead Id, for an Inbound call
+# + leadCompany - Lead's company, for display
+# + description - Description the AM typed on the add-on's review card
+# + linkedBy - Email of the AM who clicked Link
+public type PendingMeetingLink record {|
+    string meetingCode;
+    string? meetingType = ();
+    string? opportunityId = ();
+    string? opportunityDetails = ();
+    string? accountId = ();
+    string? accountName = ();
+    string? leadId = ();
+    string? leadCompany = ();
+    string? description = ();
+    string? linkedBy = ();
+|};
