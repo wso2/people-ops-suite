@@ -216,7 +216,7 @@ isolated function registerEventIfRelevant(json event) returns error? {
                 "opportunity properties; continuing without them.", organizerEventResult);
     } else {
         json|error opportunityIdResult = organizerEventResult.extendedProperties.'private.revos_opportunity_id;
-        if opportunityIdResult is string {
+        if opportunityIdResult is string && opportunityIdResult.trim() != "" {
             opportunityId = opportunityIdResult;
         }
 

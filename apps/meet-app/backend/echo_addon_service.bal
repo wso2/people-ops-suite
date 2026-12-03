@@ -108,10 +108,10 @@ service /echo\-addon on new http:Listener(echoAddonListenerPort) {
 
         string meetingUri;
         string meetingCode;
-        string? requestedCode = request.meetingCode;
-        if requestedCode is string && requestedCode.trim() != "" {
+        string? requestedCode = blankToNil(request.meetingCode);
+        if requestedCode is string {
             // Linking again before the save: keep the draft's link, replace the choice.
-            string code = requestedCode.trim().toLowerAscii();
+            string code = requestedCode.toLowerAscii();
             if !isMeetingCode(code) {
                 return <http:BadRequest>{body: {message: "meetingCode is not a Meet code."}};
             }

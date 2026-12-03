@@ -134,7 +134,7 @@ public isolated service class JwtInterceptor {
 // the audience would otherwise stand in for.
 final readonly & jwt:ValidatorConfig serviceJwtValidatorConfig = {
     issuer: authConfig.JWTIssuer,
-    clockSkew: 60,
+    clockSkew: 60d,
     signatureConfig: {
         jwksConfig: {url: authConfig.JWKSEndPoint}
     }
