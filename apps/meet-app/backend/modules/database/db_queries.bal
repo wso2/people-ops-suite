@@ -936,3 +936,98 @@ isolated function getPartsBackfillCandidatesQuery(int days, int afterMeetingId, 
     ORDER BY meeting_id
     LIMIT ${'limit}
 `;
+
+# Build query to save the AM's link choice for a Meet code. Linking again before the save
+# (a different deal, the same link) replaces the whole choice, so a field the new choice
+# leaves empty is cleared rather than kept from the old one.
+#
+# + link - The choice to save
+# + return - sql:ParameterizedQuery - Upsert query for the pending_meeting_link table
+isolated function upsertPendingMeetingLinkQuery(PendingMeetingLink link) returns sql:ParameterizedQuery =>
+`
+    INSERT INTO pending_meeting_link
+    (
+        meeting_code,
+        meeting_type,
+        opportunity_id,
+        opportunity_details,
+        account_id,
+        account_name,
+        lead_id,
+        lead_company,
+        description,
+        linked_by
+    )
+    VALUES
+    (
+        ${link.meetingCode},
+        ${link.meetingType},
+        ${link.opportunityId},
+        ${link.opportunityDetails},
+        ${link.accountId},
+        ${link.accountName},
+        ${link.leadId},
+        ${link.leadCompany},
+        ${link.description},
+        ${link.linkedBy}
+    )
+    ON DUPLICATE KEY UPDATE
+        meeting_type = VALUES(meeting_type),
+        opportunity_id = VALUES(opportunity_id),
+        opportunity_details = VALUES(opportunity_details),
+        account_id = VALUES(account_id),
+        account_name = VALUES(account_name),
+        lead_id = VALUES(lead_id),
+        lead_company = VALUES(lead_company),
+        description = VALUES(description),
+        linked_by = VALUES(linked_by),
+        -- Explicit: ON UPDATE only fires when a value changes, and linking the same choice
+        -- again must still count as a fresh write for the stale cleanup and the delete check.
+        updated_on = CURRENT_TIMESTAMP(6)
+`;
+
+# Build query to read the AM's link choice for a Meet code.
+#
+# + meetingCode - Meet code from the link
+# + return - sql:ParameterizedQuery - Select query for the pending_meeting_link table
+isolated function getPendingMeetingLinkQuery(string meetingCode) returns sql:ParameterizedQuery =>
+`
+    SELECT
+        meeting_code AS meetingCode,
+        meeting_type AS meetingType,
+        opportunity_id AS opportunityId,
+        opportunity_details AS opportunityDetails,
+        account_id AS accountId,
+        account_name AS accountName,
+        lead_id AS leadId,
+        lead_company AS leadCompany,
+        description,
+        linked_by AS linkedBy,
+        DATE_FORMAT(updated_on, '%Y-%m-%d %H:%i:%s.%f') AS updatedOn
+    FROM pending_meeting_link
+    WHERE meeting_code = ${meetingCode}
+`;
+
+# Build query to delete the AM's link choice for a Meet code, once the meeting is registered.
+# Only the version that was read is deleted: a choice rewritten in between (a later Link
+# click) has a newer `updated_on` and is kept.
+#
+# + link - The choice as it was read, with its `updatedOn`
+# + return - sql:ParameterizedQuery - Delete query for the pending_meeting_link table
+isolated function deletePendingMeetingLinkQuery(PendingMeetingLink link) returns sql:ParameterizedQuery =>
+`
+    DELETE FROM pending_meeting_link
+    WHERE meeting_code = ${link.meetingCode}
+        AND DATE_FORMAT(updated_on, '%Y-%m-%d %H:%i:%s.%f') = ${link.updatedOn}
+`;
+
+# Build query to delete link choices that were never matched to a saved event (the draft was
+# discarded), by when they were last written.
+#
+# + days - Age, in days, after which an unmatched choice is deleted
+# + return - sql:ParameterizedQuery - Delete query for the pending_meeting_link table
+isolated function deleteStalePendingMeetingLinksQuery(int days) returns sql:ParameterizedQuery =>
+`
+    DELETE FROM pending_meeting_link
+    WHERE updated_on < UTC_TIMESTAMP(6) - INTERVAL ${days} DAY
+`;
