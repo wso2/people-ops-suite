@@ -155,7 +155,8 @@ public isolated function serviceTokenValidator(string issuer, string jwksUrl)
 # + return - The caller's client id, or an error saying why it was refused
 public isolated function authorizeServiceCaller(string? authorization, readonly & jwt:ValidatorConfig validator,
         readonly & string[] allowedClients) returns string|error {
-    if authorization is () || !authorization.startsWith("Bearer ") {
+    // The scheme is case-insensitive (RFC 7235 section 2.1); the token is not.
+    if authorization is () || authorization.length() < 7 || authorization.substring(0, 7).toLowerAscii() != "bearer " {
         return error("Missing or malformed Authorization header.");
     }
     string token = authorization.substring(7).trim();

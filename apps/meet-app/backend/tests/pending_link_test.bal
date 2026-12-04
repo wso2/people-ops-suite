@@ -124,3 +124,15 @@ function testAServiceCallerNeedsABearerToken() {
     test:assertTrue(authorization:authorizeServiceCaller("Bearer ", validator, allowed) is error);
     test:assertTrue(authorization:authorizeServiceCaller("Bearer not-a-jwt", validator, allowed) is error);
 }
+
+@test:Config
+function testTheBearerSchemeIsCaseInsensitive() {
+    readonly & jwt:ValidatorConfig validator =
+        authorization:serviceTokenValidator("https://issuer.example", "https://issuer.example/jwks");
+    readonly & string[] allowed = ["client-a"];
+    // A lowercase scheme passes the header check and reaches the empty-token check.
+    string|error empty = authorization:authorizeServiceCaller("bearer ", validator, allowed);
+    test:assertEquals(empty is error ? empty.message() : "", "Empty bearer token.");
+    string|error malformed = authorization:authorizeServiceCaller("Bearerx abc", validator, allowed);
+    test:assertEquals(malformed is error ? malformed.message() : "", "Missing or malformed Authorization header.");
+}
