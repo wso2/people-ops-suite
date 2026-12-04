@@ -13,8 +13,10 @@
 // KIND, either express or implied.  See the License for the
 // specific language governing permissions and limitations
 // under the License.
+import meet_app.authorization;
 import meet_app.database;
 
+import ballerina/jwt;
 import ballerina/test;
 
 @test:Config
@@ -110,4 +112,27 @@ function testARequestNeedsADealAccountOrLead() {
     test:assertTrue(hasLinkTarget({opportunityId: "006A"}));
     test:assertTrue(hasLinkTarget({accountId: "001A"}));
     test:assertTrue(hasLinkTarget({leadId: "00QA"}));
+}
+
+@test:Config
+function testAServiceCallerNeedsABearerToken() {
+    readonly & jwt:ValidatorConfig validator =
+        authorization:serviceTokenValidator("https://issuer.example", "https://issuer.example/jwks");
+    readonly & string[] allowed = ["client-a"];
+    test:assertTrue(authorization:authorizeServiceCaller((), validator, allowed) is error);
+    test:assertTrue(authorization:authorizeServiceCaller("Basic abc", validator, allowed) is error);
+    test:assertTrue(authorization:authorizeServiceCaller("Bearer ", validator, allowed) is error);
+    test:assertTrue(authorization:authorizeServiceCaller("Bearer not-a-jwt", validator, allowed) is error);
+}
+
+@test:Config
+function testTheBearerSchemeIsCaseInsensitive() {
+    readonly & jwt:ValidatorConfig validator =
+        authorization:serviceTokenValidator("https://issuer.example", "https://issuer.example/jwks");
+    readonly & string[] allowed = ["client-a"];
+    // A lowercase scheme passes the header check and reaches the empty-token check.
+    string|error empty = authorization:authorizeServiceCaller("bearer ", validator, allowed);
+    test:assertEquals(empty is error ? empty.message() : "", "Empty bearer token.");
+    string|error malformed = authorization:authorizeServiceCaller("Bearerx abc", validator, allowed);
+    test:assertEquals(malformed is error ? malformed.message() : "", "Missing or malformed Authorization header.");
 }

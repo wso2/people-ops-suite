@@ -253,7 +253,7 @@ isolated function registerEventIfRelevant(json event) returns error? {
     }
 
     // The Echo add-on's Link click saves the AM's choice under the Meet code before the
-    // event is saved (POST /echo-addon/meetings/pending), because an add-on cannot write the
+    // event is saved (POST /meetings/pending on the Echo add-on listener), because an add-on cannot write the
     // private properties above until after the save -- which used to need the AM to reopen
     // the event. A read failure is returned so the event is retried rather than registered
     // without its deal.

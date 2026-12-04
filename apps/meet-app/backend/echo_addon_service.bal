@@ -18,14 +18,27 @@ import meet_app.calendar;
 import meet_app.database;
 
 import ballerina/http;
+import ballerina/jwt;
 import ballerina/lang.value;
 import ballerina/log;
 
 configurable int echoAddonListenerPort = 9095;
 
-// OAuth2 client ids allowed to call this listener: the Echo add-on's Asgardeo
-// client-credentials app. Empty closes the listener (503), so it is off until configured.
+// OAuth2 client ids allowed to call this listener: the Asgardeo client-credentials app whose
+// credentials the Echo add-on uses. Empty closes the listener (503), so it is off until
+// configured.
 configurable string[] & readonly echoAddonAllowedClients = [];
+
+// Issuer and signing keys of the add-on's access token. The Choreo endpoint for this listener
+// has gateway security OFF -- the gateway's OAuth2 would require the add-on's app to be
+// subscribed to this API -- so the token is verified here instead. For Asgardeo:
+// `https://api.asgardeo.io/t/<org>/oauth2/token` and `.../oauth2/jwks`. Either empty closes the
+// listener (503).
+configurable string echoAddonTokenIssuer = "";
+configurable string echoAddonJwksUrl = "";
+
+final readonly & jwt:ValidatorConfig echoAddonTokenValidator =
+    authorization:serviceTokenValidator(echoAddonTokenIssuer, echoAddonJwksUrl);
 
 // Link choices never matched to a saved event (the draft was discarded) are deleted after
 // this many days.
@@ -71,31 +84,36 @@ public type PendingLinkResponse record {|
 
 // Isolated listener, deliberately separate from the main Asgardeo-gated service on 9090: that
 // one only admits USER tokens (email + groups), and the Echo add-on calls with a
-// client-credentials token. The Choreo gateway checks the add-on's OAuth2 token; the caller is
-// then authorized here by the client id in the gateway's x-jwt-assertion.
-service /echo\-addon on new http:Listener(echoAddonListenerPort) {
+// client-credentials token, verified here (signature, issuer, expiry, client id).
+//
+// Base path `/`: Choreo uses the service path as the endpoint's context, and on Stage only
+// endpoints with context `/` have deployed (9091 and 9093, with non-root contexts, fail).
+service / on new http:Listener(echoAddonListenerPort) {
 
     # The Echo add-on's Link click on a draft event. Creates the armed Meet space (or keeps the
     # draft's existing one) and saves the AM's deal, account or lead choice under its Meet
     # code. The calendar watch copies the choice onto the meeting when the event is saved, so
     # the AM does not have to reopen the event.
     #
-    # + assertion - Choreo's backend JWT for the calling client
+    # + authHeader - `Authorization: Bearer <access token>` from the add-on
     # + request - The AM's choice
     # + return - The link and its Meet code; 400 for a malformed meeting code or no deal,
     # account or lead; 401 for a caller
     # that is not allowed; 503 while no caller is configured; 500 if the space or the save fails
     resource function post meetings/pending(
-            @http:Header {name: "x-jwt-assertion"} string? assertion,
+            @http:Header {name: "Authorization"} string? authHeader,
             @http:Payload PendingLinkRequest request)
             returns PendingLinkResponse|http:BadRequest|http:Unauthorized|http:ServiceUnavailable|
                 http:InternalServerError {
 
-        if echoAddonAllowedClients.length() == 0 {
-            log:printError("POST /echo-addon/meetings/pending refused: echoAddonAllowedClients is not configured.");
+        if echoAddonAllowedClients.length() == 0 || echoAddonTokenIssuer.trim() == ""
+                || echoAddonJwksUrl.trim() == "" {
+            log:printError("POST /meetings/pending refused: echoAddonAllowedClients, echoAddonTokenIssuer "
+                    + "and echoAddonJwksUrl must all be configured.");
             return <http:ServiceUnavailable>{body: {message: "Not configured."}};
         }
-        string|error caller = authorization:authorizeServiceCaller(assertion, echoAddonAllowedClients);
+        string|error caller = authorization:authorizeServiceCaller(authHeader, echoAddonTokenValidator,
+                echoAddonAllowedClients);
         if caller is error {
             log:printError("Refused an Echo add-on call.", caller);
             return <http:Unauthorized>{body: {message: "Unauthorized."}};
