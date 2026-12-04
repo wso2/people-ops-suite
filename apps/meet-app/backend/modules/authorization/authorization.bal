@@ -128,32 +128,41 @@ public isolated service class JwtInterceptor {
     }
 }
 
-// Validator for SERVICE callers (client-credentials tokens), which carry no user, email or
-// groups. Same signature, issuer and expiry checks as a user token, but no audience check:
-// the caller is restricted by its client id instead (authorizeServiceCaller), which is what
-// the audience would otherwise stand in for.
-final readonly & jwt:ValidatorConfig serviceJwtValidatorConfig = {
-    issuer: authConfig.JWTIssuer,
+# Builds the validator for SERVICE callers (client-credentials tokens), which carry no user,
+# email or groups. Signature, issuer and expiry are checked, but not the audience: the caller
+# is restricted by its client id instead (`authorizeServiceCaller`).
+#
+# + issuer - Expected `iss`, e.g. Asgardeo's `https://api.asgardeo.io/t/<org>/oauth2/token`
+# + jwksUrl - The issuer's signing keys, e.g. `https://api.asgardeo.io/t/<org>/oauth2/jwks`
+# + return - The validator config
+public isolated function serviceTokenValidator(string issuer, string jwksUrl)
+        returns readonly & jwt:ValidatorConfig => {
+    issuer,
     clockSkew: 60d,
     signatureConfig: {
-        jwksConfig: {url: authConfig.JWKSEndPoint}
+        jwksConfig: {url: jwksUrl}
     }
 };
 
-# Authorizes a service (machine) caller from the Choreo `x-jwt-assertion` the gateway attaches
-# after checking the caller's OAuth2 token. The token must be valid, and its `azp` or
-# `client_id` claim must be one of `allowedClients` -- the same rule echo-backend applies to
-# meet-app's own service token.
+# Authorizes a service (machine) caller from the OAuth2 access token it sends itself
+# (`Authorization: Bearer <jwt>`), for endpoints the Choreo gateway does not authenticate.
+# The token must be valid for `validator`, and its `azp` or `client_id` claim must be one of
+# `allowedClients` -- the same rule echo-backend applies to meet-app's own service token.
 #
-# + assertion - The raw `x-jwt-assertion` header value, if any
+# + authorization - The raw `Authorization` header value, if any
+# + validator - Built by `serviceTokenValidator`
 # + allowedClients - OAuth2 client ids allowed to call
 # + return - The caller's client id, or an error saying why it was refused
-public isolated function authorizeServiceCaller(string? assertion, readonly & string[] allowedClients)
-        returns string|error {
-    if assertion is () || assertion.trim() == "" {
-        return error("Missing x-jwt-assertion header.");
+public isolated function authorizeServiceCaller(string? authorization, readonly & jwt:ValidatorConfig validator,
+        readonly & string[] allowedClients) returns string|error {
+    if authorization is () || !authorization.startsWith("Bearer ") {
+        return error("Missing or malformed Authorization header.");
     }
-    jwt:Payload payload = check jwt:validate(assertion, serviceJwtValidatorConfig);
+    string token = authorization.substring(7).trim();
+    if token == "" {
+        return error("Empty bearer token.");
+    }
+    jwt:Payload payload = check jwt:validate(token, validator);
     foreach string claim in ["azp", "client_id"] {
         anydata value = payload[claim];
         if value is string && allowedClients.indexOf(value) != () {
