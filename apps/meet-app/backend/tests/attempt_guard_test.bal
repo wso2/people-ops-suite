@@ -22,53 +22,77 @@ const string SMART_NOTES = "conferenceRecords/abc/smartNotes/s1";
 @test:Config
 function testOnlyOneDeliveryWinsWhileARunIsInProgress() {
     resetAttempts();
-    test:assertTrue(claimAttempt(TRANSCRIPT, 1000));
+    test:assertTrue(claimAttempt(TRANSCRIPT, 1000) is int);
     // Redeliveries while the first run is still going.
-    test:assertFalse(claimAttempt(TRANSCRIPT, 1000));
-    test:assertFalse(claimAttempt(TRANSCRIPT, 1010));
+    test:assertEquals(claimAttempt(TRANSCRIPT, 1000), ());
+    test:assertEquals(claimAttempt(TRANSCRIPT, 1010), ());
 }
 
 @test:Config
-function testAFailedArtifactPausesBeforeItsNextRun() {
+function testAFailedArtifactPausesBeforeItsNextRun() returns error? {
     resetAttempts();
-    test:assertTrue(claimAttempt(TRANSCRIPT, 1000));
-    attemptFailed(TRANSCRIPT, 1060);
+    int ticket = check claimAttempt(TRANSCRIPT, 1000).ensureType();
+    attemptFailed(TRANSCRIPT, ticket, 1060);
     // The pause counts from the failure, not from the start of the run.
-    test:assertFalse(claimAttempt(TRANSCRIPT, 1170));
-    test:assertTrue(claimAttempt(TRANSCRIPT, 1060 + ATTEMPT_PAUSE_SECONDS));
+    test:assertEquals(claimAttempt(TRANSCRIPT, 1170), ());
+    test:assertTrue(claimAttempt(TRANSCRIPT, 1060 + ATTEMPT_PAUSE_SECONDS) is int);
 }
 
 @test:Config
 function testARunThatNeverReportsBackStopsBlockingAfterThePause() {
     resetAttempts();
-    test:assertTrue(claimAttempt(TRANSCRIPT, 1000));
+    test:assertTrue(claimAttempt(TRANSCRIPT, 1000) is int);
     // No attemptFailed or attemptFinished: the run crashed or returned early.
-    test:assertTrue(claimAttempt(TRANSCRIPT, 1000 + ATTEMPT_PAUSE_SECONDS));
+    test:assertTrue(claimAttempt(TRANSCRIPT, 1000 + ATTEMPT_PAUSE_SECONDS) is int);
 }
 
 @test:Config
-function testAFinishedArtifactCanRunAgainAtOnce() {
+function testAFinishedArtifactCanRunAgainAtOnce() returns error? {
     resetAttempts();
-    test:assertTrue(claimAttempt(TRANSCRIPT, 1000));
-    attemptFinished(TRANSCRIPT);
-    test:assertTrue(claimAttempt(TRANSCRIPT, 1001));
+    int ticket = check claimAttempt(TRANSCRIPT, 1000).ensureType();
+    attemptFinished(TRANSCRIPT, ticket);
+    test:assertTrue(claimAttempt(TRANSCRIPT, 1001) is int);
+}
+
+@test:Config
+function testALateRunDoesNotReleaseTheClaimThatReplacedIt() returns error? {
+    resetAttempts();
+    int late = check claimAttempt(TRANSCRIPT, 1000).ensureType();
+    // The first run outlives its claim and a redelivery takes the artifact over.
+    int current = check claimAttempt(TRANSCRIPT, 1000 + ATTEMPT_PAUSE_SECONDS).ensureType();
+    test:assertNotEquals(late, current);
+    attemptFinished(TRANSCRIPT, late);
+    test:assertEquals(claimAttempt(TRANSCRIPT, 1000 + ATTEMPT_PAUSE_SECONDS + 1), (),
+            "the newer run must still hold the artifact");
+}
+
+@test:Config
+function testALateFailureDoesNotResetTheClaimThatReplacedIt() returns error? {
+    resetAttempts();
+    int late = check claimAttempt(TRANSCRIPT, 1000).ensureType();
+    decimal takenOver = 1000 + ATTEMPT_PAUSE_SECONDS;
+    test:assertTrue(claimAttempt(TRANSCRIPT, takenOver) is int);
+    // Had the late failure moved the claim to its own time, the artifact would stay blocked
+    // past the newer run's lease.
+    attemptFailed(TRANSCRIPT, late, takenOver + 100);
+    test:assertTrue(claimAttempt(TRANSCRIPT, takenOver + ATTEMPT_PAUSE_SECONDS) is int);
 }
 
 @test:Config
 function testArtifactsArePacedSeparately() {
     resetAttempts();
-    test:assertTrue(claimAttempt(TRANSCRIPT, 1000));
+    test:assertTrue(claimAttempt(TRANSCRIPT, 1000) is int);
     // The smart notes may be the same Drive document, but they are their own artifact.
-    test:assertTrue(claimAttempt(SMART_NOTES, 1000));
+    test:assertTrue(claimAttempt(SMART_NOTES, 1000) is int);
 }
 
 @test:Config
 function testEntriesOlderThanTheGiveUpAgeAreDropped() {
     resetAttempts();
-    test:assertTrue(claimAttempt(TRANSCRIPT, 1000));
-    test:assertTrue(claimAttempt(SMART_NOTES, 1000 + GIVE_UP_AFTER_SECONDS + 1));
+    test:assertTrue(claimAttempt(TRANSCRIPT, 1000) is int);
+    test:assertTrue(claimAttempt(SMART_NOTES, 1000 + GIVE_UP_AFTER_SECONDS + 1) is int);
     lock {
-        test:assertEquals(lastAttempt.keys(), [SMART_NOTES]);
+        test:assertEquals(attempts.claims.keys(), [SMART_NOTES]);
     }
 }
 

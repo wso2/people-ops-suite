@@ -44,59 +44,83 @@ const decimal ATTEMPT_PAUSE_SECONDS = 180;
 # Age of a notification after which a failing run is given up on, in seconds.
 const decimal GIVE_UP_AFTER_SECONDS = 86400;
 
-# When each artifact's latest run started or last failed, by its Meet resource name, as
-# monotonic seconds. An artifact is in here only while it has a run in progress or a failure
-# it is pausing after; a success or a give-up removes it.
-isolated map<decimal> lastAttempt = {};
+# One run's hold on an artifact: when it started (or, after a failure, when it failed), as
+# monotonic seconds, and the ticket that identifies the run.
+type Claim readonly & record {|
+    decimal at;
+    int ticket;
+|};
 
-# Claims a run for an artifact: true when it may run now, false when it ran or failed less
-# than ATTEMPT_PAUSE_SECONDS ago (or is running). The check and the claim are one step under
-# the lock, so two deliveries arriving together cannot both win.
+# The latest claim on each artifact, by its Meet resource name, and the next ticket to hand
+# out. An artifact is in here only while it has a run in progress or a failure it is pausing
+# after; a success or a give-up removes it.
+isolated record {|
+    map<Claim> claims;
+    int nextTicket;
+|} attempts = {claims: {}, nextTicket: 1};
+
+# Claims a run for an artifact. The check and the claim are one step under the lock, so two
+# deliveries arriving together cannot both win.
 #
 # + name - The artifact's Meet resource name
 # + now - The current monotonic time, in seconds
-# + return - Whether this delivery may run the artifact now
-isolated function claimAttempt(string name, decimal now) returns boolean {
+# + return - The run's ticket when it may run now, to hand back to attemptFailed or
+#   attemptFinished; `()` when the artifact ran or failed less than ATTEMPT_PAUSE_SECONDS ago
+#   (or is running)
+isolated function claimAttempt(string name, decimal now) returns int? {
     lock {
         // Entries whose notifications stopped arriving would otherwise stay forever.
-        foreach [string, decimal] [key, at] in lastAttempt.entries() {
-            if now - at > GIVE_UP_AFTER_SECONDS {
-                _ = lastAttempt.remove(key);
+        foreach [string, Claim] [key, claim] in attempts.claims.entries() {
+            if now - claim.at > GIVE_UP_AFTER_SECONDS {
+                _ = attempts.claims.remove(key);
             }
         }
-        decimal? previous = lastAttempt[name];
-        if previous is decimal && now - previous < ATTEMPT_PAUSE_SECONDS {
-            return false;
+        Claim? previous = attempts.claims[name];
+        if previous is Claim && now - previous.at < ATTEMPT_PAUSE_SECONDS {
+            return ();
         }
-        lastAttempt[name] = now;
-        return true;
+        int ticket = attempts.nextTicket;
+        attempts.nextTicket += 1;
+        attempts.claims[name] = {at: now, ticket};
+        return ticket;
     }
 }
 
 # Records that a run failed, so the pause is counted from the end of the run rather than its
-# start.
+# start. Does nothing when a later run has taken the artifact over: a run that outlived its
+# claim must not reset the newer run's.
 #
 # + name - The artifact's Meet resource name
+# + ticket - The ticket claimAttempt gave this run
 # + now - The current monotonic time, in seconds
-isolated function attemptFailed(string name, decimal now) {
+isolated function attemptFailed(string name, int ticket, decimal now) {
     lock {
-        lastAttempt[name] = now;
+        Claim? current = attempts.claims[name];
+        if current is Claim && current.ticket == ticket {
+            attempts.claims[name] = {at: now, ticket};
+        }
     }
 }
 
-# Forgets an artifact once it needs no more runs: it succeeded, or was given up on.
+# Forgets an artifact once it needs no more runs: it succeeded, or was given up on. Does
+# nothing when a later run has taken the artifact over: a run that outlived its claim must
+# not release the newer run's.
 #
 # + name - The artifact's Meet resource name
-isolated function attemptFinished(string name) {
+# + ticket - The ticket claimAttempt gave this run
+isolated function attemptFinished(string name, int ticket) {
     lock {
-        _ = lastAttempt.remove(name);
+        Claim? current = attempts.claims[name];
+        if current is Claim && current.ticket == ticket {
+            _ = attempts.claims.remove(name);
+        }
     }
 }
 
 # Forgets every artifact. For tests only.
 isolated function resetAttempts() {
     lock {
-        lastAttempt.removeAll();
+        attempts.claims.removeAll();
     }
 }
 

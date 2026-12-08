@@ -234,7 +234,8 @@ service /meet\-artifacts on new http:Listener(meetEventsListenerPort) {
 
         // A redelivery while this artifact is being processed, or soon after it failed, is
         // turned away before it reaches CES or drive-service -- see attempt_guard.bal.
-        if !claimAttempt(artifactName, time:monotonicNow()) {
+        int? ticket = claimAttempt(artifactName, time:monotonicNow());
+        if ticket is () {
             log:printDebug(string `${artifactName} was attempted too recently; deferring this delivery.`);
             return <http:ServiceUnavailable>{body: {message: "Attempted too recently; retry later."}};
         }
@@ -249,18 +250,18 @@ service /meet\-artifacts on new http:Listener(meetEventsListenerPort) {
         }
 
         if result is () {
-            attemptFinished(artifactName);
+            attemptFinished(artifactName, ticket);
             return <http:Ok>{body: {message: "ok"}};
         }
 
         log:printError("Failed to process Meet event.", result);
         if shouldGiveUp(envelope.message?.publishTime, time:utcNow()) {
-            attemptFinished(artifactName);
+            attemptFinished(artifactName, ticket);
             log:printError(string `Gave up processing ${artifactName}: its notification is over 24 hours old ` +
                     "and still fails. Its file is in Drive but not on the calendar event; attach it by hand.");
             return <http:Ok>{body: {message: "given up"}};
         }
-        attemptFailed(artifactName, time:monotonicNow());
+        attemptFailed(artifactName, ticket, time:monotonicNow());
         return <http:ServiceUnavailable>{body: {message: "Failed to process Meet event; retry."}};
     }
 }
