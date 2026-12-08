@@ -31,6 +31,7 @@ final http:Client calendarClient = check new (calendarBaseUrl, {
     },
     httpVersion: http:HTTP_1_1,
     http1Settings: {keepAlive: http:KEEPALIVE_NEVER},
+    timeout: REQUEST_TIMEOUT_SECONDS,
     retryConfig: {
         ...retryConfig
     }
