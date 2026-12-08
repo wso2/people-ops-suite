@@ -139,6 +139,7 @@ The possible values of `meetings[].status`:
 | `PURGED` | The files, the analysis and the rows are gone. |
 | `DRIVE_DELETE_FAILED` | A Drive file could not be deleted. Some of the meeting's other files may already be deleted; echo-backend and the rows were not touched. Retry the call. |
 | `ECHO_PURGE_FAILED` | The files are gone, but echo-backend did not erase the analysis. The rows are kept so that a retry can finish. |
+| `NEW_FILES_ARRIVED` | Meet delivered another file while the meeting was being purged. The rows are kept; retry the call to delete that file too. |
 | `DB_DELETE_FAILED` | The files and the analysis are gone, but the meeting's rows were not deleted. |
 
 ## Errors
