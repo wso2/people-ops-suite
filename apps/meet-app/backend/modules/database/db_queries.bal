@@ -1042,10 +1042,11 @@ isolated function deleteStalePendingMeetingLinksQuery(int days) returns sql:Para
 # files.
 #
 # + accountId - Salesforce Account Id
+# + cutoff - Meetings that ended at or before this time (`yyyy-MM-dd HH:mm:ss`, UTC)
 # + afterMeetingId - Only meetings with a larger id (the cursor)
 # + 'limit - Most rows to return
 # + return - sql:ParameterizedQuery - Select query for the meeting table
-isolated function getAccountPurgeCandidatesQuery(string accountId, int afterMeetingId, int 'limit)
+isolated function getAccountPurgeCandidatesQuery(string accountId, string cutoff, int afterMeetingId, int 'limit)
         returns sql:ParameterizedQuery =>
 `
     SELECT
@@ -1058,7 +1059,7 @@ isolated function getAccountPurgeCandidatesQuery(string accountId, int afterMeet
         smart_notes_file_id AS smartNotesFileId
     FROM meeting
     WHERE account_id = ${accountId}
-        AND end_time <= UTC_TIMESTAMP()
+        AND end_time <= ${cutoff}
         AND meeting_id > ${afterMeetingId}
     ORDER BY meeting_id
     LIMIT ${'limit}
@@ -1068,14 +1069,21 @@ isolated function getAccountPurgeCandidatesQuery(string accountId, int afterMeet
 # account purge leaves in place.
 #
 # + accountId - Salesforce Account Id
+# + cutoff - The same cutoff the batch selected meetings with, so no meeting falls between
 # + return - sql:ParameterizedQuery - Count query for the meeting table
-isolated function countAccountUpcomingMeetingsQuery(string accountId) returns sql:ParameterizedQuery =>
+isolated function countAccountUpcomingMeetingsQuery(string accountId, string cutoff) returns sql:ParameterizedQuery =>
 `
     SELECT COUNT(*) AS total
     FROM meeting
     WHERE account_id = ${accountId}
-        AND end_time > UTC_TIMESTAMP()
+        AND end_time > ${cutoff}
 `;
+
+# Build query to read the database's current UTC time, the cutoff of one purge batch.
+#
+# + return - sql:ParameterizedQuery - Select query
+isolated function getUtcNowQuery() returns sql:ParameterizedQuery =>
+    `SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d %H:%i:%s') AS now`;
 
 # Build query to remember a purged meeting's Meet space, before its row is deleted. The
 # account is matched, as in the delete.

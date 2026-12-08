@@ -477,13 +477,14 @@ public isolated function deleteStalePendingMeetingLinks(int days) returns int|er
 # Fetches a batch of a Salesforce Account's ended meetings for the account purge.
 #
 # + accountId - Salesforce Account Id
+# + cutoff - Meetings that ended at or before this time (from fetchUtcNow)
 # + afterMeetingId - Only meetings with a larger id (the cursor)
 # + 'limit - Most meetings to return
 # + return - The meetings, oldest id first, or Error
-public isolated function fetchAccountPurgeCandidates(string accountId, int afterMeetingId, int 'limit)
-        returns AccountPurgeCandidate[]|error {
+public isolated function fetchAccountPurgeCandidates(string accountId, string cutoff, int afterMeetingId,
+        int 'limit) returns AccountPurgeCandidate[]|error {
     stream<AccountPurgeCandidate, error?> resultStream = databaseClient->query(
-            getAccountPurgeCandidatesQuery(accountId, afterMeetingId, 'limit));
+            getAccountPurgeCandidatesQuery(accountId, cutoff, afterMeetingId, 'limit));
     return from AccountPurgeCandidate candidate in resultStream
         select candidate;
 }
@@ -491,10 +492,20 @@ public isolated function fetchAccountPurgeCandidates(string accountId, int after
 # Counts a Salesforce Account's meetings that have not ended yet.
 #
 # + accountId - Salesforce Account Id
+# + cutoff - The cutoff the batch selected meetings with
 # + return - The count, or Error
-public isolated function countAccountUpcomingMeetings(string accountId) returns int|error {
-    record {int total;} row = check databaseClient->queryRow(countAccountUpcomingMeetingsQuery(accountId));
+public isolated function countAccountUpcomingMeetings(string accountId, string cutoff) returns int|error {
+    record {int total;} row = check databaseClient->queryRow(countAccountUpcomingMeetingsQuery(accountId, cutoff));
     return row.total;
+}
+
+# Reads the database's current UTC time, as the cutoff of one purge batch: one value for
+# both the meetings it purges and the ones it reports as not ended.
+#
+# + return - The time (`yyyy-MM-dd HH:mm:ss`), or Error
+public isolated function fetchUtcNow() returns string|error {
+    record {string now;} row = check databaseClient->queryRow(getUtcNowQuery());
+    return row.now;
 }
 
 # Whether a Meet space belonged to a purged meeting, so a file of it that arrives late must

@@ -121,8 +121,11 @@ isolated function deleteMeetingFiles(int meetingId, string[] fileIds) returns [i
 # + return - What was done, or error when the meetings could not be read at all
 isolated function runAccountPurge(string accountId, string[] requestedOpportunityIds, boolean dryRun, int 'limit,
         int afterMeetingId, string caller) returns AccountPurgeResponse|error {
+    // One cutoff for the whole batch, so a meeting that ends while it runs is either purged or
+    // counted as not ended, never neither.
+    string cutoff = check database:fetchUtcNow();
     database:AccountPurgeCandidate[] candidates =
-        check database:fetchAccountPurgeCandidates(accountId, afterMeetingId, 'limit);
+        check database:fetchAccountPurgeCandidates(accountId, cutoff, afterMeetingId, 'limit);
     string[] opportunityIds = [];
     foreach string opportunityId in [...requestedOpportunityIds, ...check database:fetchAccountPendingLinkOpportunities(accountId)] {
         addUnique(opportunityIds, opportunityId);
@@ -177,7 +180,7 @@ isolated function runAccountPurge(string accountId, string[] requestedOpportunit
             meetings: items,
             echoOpportunityIds: [],
             pendingLinksDeleted: (),
-            upcomingMeetings: lastBatch ? countUpcoming(accountId) : (),
+            upcomingMeetings: lastBatch ? countUpcoming(accountId, cutoff) : (),
             nextAfterMeetingId
         };
     }
@@ -246,17 +249,19 @@ isolated function runAccountPurge(string accountId, string[] requestedOpportunit
         meetings: items,
         echoOpportunityIds,
         pendingLinksDeleted,
-        upcomingMeetings: lastBatch ? countUpcoming(accountId) : (),
+        upcomingMeetings: lastBatch ? countUpcoming(accountId, cutoff) : (),
         nextAfterMeetingId
     };
 }
 
-# The Account's meetings that have not ended, for the report; () if they could not be counted.
+# The Account's meetings that had not ended at the batch's cutoff, for the report; () if they
+# could not be counted.
 #
 # + accountId - Salesforce Account Id
+# + cutoff - The cutoff the batch selected meetings with
 # + return - The count, or () on error (logged)
-isolated function countUpcoming(string accountId) returns int? {
-    int|error upcoming = database:countAccountUpcomingMeetings(accountId);
+isolated function countUpcoming(string accountId, string cutoff) returns int? {
+    int|error upcoming = database:countAccountUpcomingMeetings(accountId, cutoff);
     if upcoming is error {
         log:printError("Account purge: could not count the account's upcoming meetings.", upcoming);
         return ();
