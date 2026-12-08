@@ -13,6 +13,13 @@ echo-backend hold about that customer's meetings:
 Salesforce is not touched. Deleting the Account there already deleted its Opportunities and
 the call activities that link to the files.
 
+## After the purge
+
+The Calendar events are kept. meet-app remembers each purged meeting's Meet space, which is an
+opaque id and holds no customer data. A later change to the event therefore does not
+register the meeting again. A recording, transcript or smart notes file that Meet delivers
+after the purge is deleted from Drive instead of being attached.
+
 ## What is in scope
 
 - **Meetings:** those linked to the Account (`meeting.account_id`) that **have ended**. Cancelled
@@ -57,35 +64,46 @@ Anyone else gets 403, Sales team members included.
 
 ## Calling it until it is done
 
-Each call handles one batch, so that every call finishes well inside the gateway's 60-second
-limit. Repeat the call with `afterMeetingId = nextAfterMeetingId` until `nextAfterMeetingId`
-is absent. Send the same `opportunityIds` body on every call.
+Each call handles one small batch, to keep it short of the gateway's 60-second limit; a
+smaller `limit` keeps it shorter. Repeat the call with `afterMeetingId = nextAfterMeetingId`
+until `nextAfterMeetingId` is absent. Send the same `opportunityIds` body on every call.
 
 - **200** means every step of this batch succeeded.
 - **502** returns the same body, but some step failed (`complete: false`). Each meeting's
-  `status` says which step failed. **Repeat the same call:** every step is safe to repeat, and
-  files or rows that are already gone count as deleted.
+  `status` says which step failed.
+- **504** (gateway timeout) means the gateway stopped waiting. The batch may have deleted some
+  files, analysis or rows before that, or may still be running.
 
-When the last batch has finished, run the whole loop once more from `afterMeetingId=0` if any
-batch returned 502. That retry picks up the meetings that failed.
+For a 502 or 504, **repeat the same call with the same cursor**: every step is safe to repeat,
+and files or rows that are already gone count as deleted. Limit the attempts and wait longer
+between them.
+
+If you gave up on a batch, run the whole loop again from `afterMeetingId=0` later. That
+retry picks up the meetings that failed.
 
 ```bash
 ACCOUNT=001XXXXXXXXXXXXXXX
 CURSOR=0
+ATTEMPT=0
 while :; do
   RES=$(curl -sS -w '\n%{http_code}' -X POST \
     -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d '{"opportunityIds":[]}' \
     "$BASE_URL/accounts/$ACCOUNT/purge?dryRun=false&limit=5&afterMeetingId=$CURSOR")
   CODE=$(tail -n1 <<<"$RES"); BODY=$(sed '$d' <<<"$RES")
-  [ "$CODE" = 200 ] || [ "$CODE" = 502 ] || { echo "failed: $CODE $BODY"; exit 1; }
-  [ "$CODE" = 502 ] && { echo "batch incomplete, retrying"; continue; }   # same cursor
+  case "$CODE" in
+    200) ;;
+    502|504)                                   # retry the same cursor
+      ATTEMPT=$((ATTEMPT + 1))
+      [ "$ATTEMPT" -le 5 ] || { echo "giving up at cursor $CURSOR: $CODE $BODY"; exit 1; }
+      sleep $((2 ** ATTEMPT)); continue ;;
+    *) echo "failed: $CODE $BODY"; exit 1 ;;
+  esac
+  ATTEMPT=0
   CURSOR=$(jq -r '.nextAfterMeetingId // empty' <<<"$BODY")
   [ -z "$CURSOR" ] && break
 done
 ```
-
-In real use, cap the retries and add a back-off delay before repeating a 502.
 
 ## Response
 
@@ -119,7 +137,7 @@ The possible values of `meetings[].status`:
 |---|---|
 | `WOULD_PURGE` | Dry run only: this meeting would be erased. |
 | `PURGED` | The files, the analysis and the rows are gone. |
-| `DRIVE_DELETE_FAILED` | A Drive file could not be deleted. Nothing else was touched for this meeting. |
+| `DRIVE_DELETE_FAILED` | A Drive file could not be deleted. Some of the meeting's other files may already be deleted; echo-backend and the rows were not touched. Retry the call. |
 | `ECHO_PURGE_FAILED` | The files are gone, but echo-backend did not erase the analysis. The rows are kept so that a retry can finish. |
 | `DB_DELETE_FAILED` | The files and the analysis are gone, but the meeting's rows were not deleted. |
 
@@ -132,4 +150,5 @@ The possible values of `meetings[].status`:
 | 403 | The caller is neither an allowed service nor a Sales admin. |
 | 500 | The Account's meetings could not be read. Nothing was deleted. |
 | 502 | Some step of the batch failed. See above. |
+| 504 | The gateway timed out. Some deletes may have completed; repeat the same call. |
 | 503 | `dryRun=false`, but meet-app has no echo-backend connection configured. Nothing was deleted. |

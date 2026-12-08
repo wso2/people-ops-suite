@@ -296,7 +296,8 @@ public enum AccountPurgeStatus {
     WOULD_PURGE,
     # The files, echo-backend's analysis and the meeting's rows were erased
     PURGED,
-    # A Drive file could not be deleted; nothing else was touched, and a later run retries it
+    # A Drive file could not be deleted. Others of the meeting may already be gone; echo-backend
+    # and the rows were not touched. Retry the call
     DRIVE_DELETE_FAILED,
     # echo-backend could not erase the analysis; the files are gone but the meeting's rows are
     # kept so a later run can retry

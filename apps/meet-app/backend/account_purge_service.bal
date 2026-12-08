@@ -45,7 +45,7 @@ service / on new http:Listener(accountPurgeListenerPort) {
     # are deleted here. Salesforce is not touched. Meetings that have not ended are left in
     # place and counted in `upcomingMeetings`.
     #
-    # Works in batches, to stay under the gateway's 60-second cap: repeat with
+    # Works in batches, to keep each call short of the gateway's 60-second cap: repeat with
     # `afterMeetingId = nextAfterMeetingId` until it is absent. 200 means every step of the
     # batch succeeded; 502 (same body) means some did not, and repeating the same call retries
     # them. See docs/account-purge-api.md.

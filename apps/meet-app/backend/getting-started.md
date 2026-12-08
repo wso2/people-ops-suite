@@ -155,7 +155,7 @@ You can get a token from the sample Asgardeo app or using the webapp-template it
     port = 3306
 ```
 
-- **`modules/authorization/tests/Config.toml`**: any values; the JWKS URL is never called by the tests.
+- **`modules/authorization/tests/Config.toml`**: use exactly these role values, since the tests' tokens carry the groups `test-sales-admin` and `test-sales-team`. The JWKS URL is never called by the tests.
 
 ```toml
     [meet_app.authorization.authorizedRoles]
