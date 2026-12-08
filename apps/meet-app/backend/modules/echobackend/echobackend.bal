@@ -99,3 +99,55 @@ isolated function send(http:Client echo, int meetingId) returns error? {
 isolated function transcriptReadyPath(int meetingId) returns string {
     return string `/internal/meetings/${meetingId}/transcript-ready`;
 }
+
+# What echo-backend erased for a deleted Salesforce Account.
+#
+# + accountId - Salesforce Account Id
+# + meetingIds - The meetings whose analysis was erased
+# + opportunityIds - Every Opportunity whose MEDDPICC data was erased: the ones sent, and any
+# other echo-backend knows to belong to the account
+public type AccountPurgeResult record {
+    string accountId;
+    int[] meetingIds;
+    string[] opportunityIds;
+};
+
+# Erases everything echo-backend holds for a deleted Salesforce Account: the MEDDPICC analysis
+# and transcript copies of the given meetings, and the proposals, approvals, snapshots and
+# history of the given Opportunities and of any other Opportunity echo-backend has recorded
+# under the account. Calling it again with the same input is harmless.
+#
+# Unlike notifyTranscriptReady this is not best effort: the caller must know whether it worked,
+# so it returns an error when echo-backend is not configured or does not answer 200.
+#
+# + accountId - Salesforce Account Id
+# + meetingIds - The account's meetings (the `meeting_id` echo-backend reads)
+# + opportunityIds - The account's Opportunity ids that meet-app knows
+# + return - What was erased, or error
+public isolated function purgeAccount(string accountId, int[] meetingIds, string[] opportunityIds)
+        returns AccountPurgeResult|error {
+    http:Client? echo = echoClient;
+    if echo is () {
+        return error("echo-backend is not configured (echoBackendBaseUrl / echoOauthConfig)");
+    }
+    return sendPurge(echo, accountId, meetingIds, opportunityIds);
+}
+
+isolated function sendPurge(http:Client echo, string accountId, int[] meetingIds, string[] opportunityIds)
+        returns AccountPurgeResult|error {
+    http:Response response = check echo->post(accountPurgePath(accountId), {meetingIds, opportunityIds});
+    if response.statusCode != http:STATUS_OK {
+        return error(string `echo-backend answered ${response.statusCode}`);
+    }
+    json payload = check response.getJsonPayload();
+    return payload.cloneWithType();
+}
+
+# Whether echo-backend is configured, so that purgeAccount can reach it.
+#
+# + return - true when it is configured
+public isolated function isConfigured() returns boolean => echoClient !is ();
+
+isolated function accountPurgePath(string accountId) returns string {
+    return string `/internal/accounts/${accountId}/purge`;
+}

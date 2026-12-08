@@ -19,6 +19,7 @@ import ballerina/test;
 isolated string lastPath = "";
 isolated string lastAuthorization = "";
 isolated int answerWith = 202;
+isolated string lastBody = "";
 
 listener http:Listener mockEcho = new (19099);
 
@@ -26,6 +27,35 @@ service / on mockEcho {
     // Token endpoint for the OAuth2 client-credentials grant.
     resource function post token() returns json {
         return {access_token: "m2m-token", token_type: "Bearer", expires_in: 3600};
+    }
+
+    resource function post internal/accounts/[string accountId]/purge(
+            @http:Header {name: "Authorization"} string? authorization, @http:Payload json body)
+            returns http:Response|error {
+        lock {
+            lastPath = string `/internal/accounts/${accountId}/purge`;
+        }
+        lock {
+            lastAuthorization = authorization ?: "";
+        }
+        lock {
+            lastBody = body.toJsonString();
+        }
+        http:Response res = new;
+        int status;
+        lock {
+            status = answerWith;
+        }
+        res.statusCode = status;
+        if status == 200 {
+            json opportunityIds = check body.opportunityIds;
+            res.setJsonPayload({
+                accountId,
+                meetingIds: check body.meetingIds,
+                opportunityIds: [...(<json[]>opportunityIds), "006FROMSNAPSHOT"]
+            });
+        }
+        return res;
     }
 
     resource function post internal/meetings/[int meetingId]/transcript\-ready(
@@ -113,4 +143,42 @@ function testNotifyNeverFailsWhenEchoIsUnreachable() returns error? {
     http:Client c = check new ("http://localhost:1");
     error? result = send(c, 5);
     test:assertTrue(result is error, "the error is returned to notifyTranscriptReady, which only logs it");
+}
+
+@test:Config {}
+function testPurgeSendsTheAccountAndItsIds() returns error? {
+    lock {
+        answerWith = 200;
+    }
+    http:Client? c = check newEchoClient("http://localhost:19099", mockOauth);
+    if c is () {
+        test:assertFail("a configured client was expected");
+    }
+    AccountPurgeResult result = check sendPurge(c, "001ACCOUNT000000AAA", [11, 12], ["006DEAL"]);
+    lock {
+        test:assertEquals(lastPath, "/internal/accounts/001ACCOUNT000000AAA/purge");
+    }
+    lock {
+        test:assertEquals(lastAuthorization, "Bearer m2m-token", "echo-backend checks this token");
+    }
+    lock {
+        json sent = check lastBody.fromJsonString();
+        test:assertEquals(sent, {meetingIds: [11, 12], opportunityIds: ["006DEAL"]});
+    }
+    test:assertEquals(result.meetingIds, [11, 12]);
+    test:assertEquals(result.opportunityIds, ["006DEAL", "006FROMSNAPSHOT"],
+            "echo-backend's own finds under the account are reported back");
+}
+
+@test:Config {}
+function testPurgeAnythingButOkIsAnError() returns error? {
+    lock {
+        answerWith = 503;
+    }
+    http:Client c = check mockClient();
+    AccountPurgeResult|error result = sendPurge(c, "001ACCOUNT000000AAA", [], []);
+    test:assertTrue(result is error, "the purge endpoint must not report data as erased when it was not");
+    if result is error {
+        test:assertTrue(result.message().includes("503"));
+    }
 }
