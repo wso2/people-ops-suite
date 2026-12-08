@@ -220,23 +220,49 @@ service /meet\-artifacts on new http:Listener(meetEventsListenerPort) {
         record {string name;}? transcript = event?.transcript;
         record {string name;}? smartNote = event?.smartNote;
 
-        error? result;
+        string artifactName;
         if recording is record {string name;} {
-            result = processRecordingReady(recording.name);
+            artifactName = recording.name;
         } else if transcript is record {string name;} {
-            result = processTranscriptReady(transcript.name);
+            artifactName = transcript.name;
         } else if smartNote is record {string name;} {
-            result = processSmartNotesReady(smartNote.name);
+            artifactName = smartNote.name;
         } else {
             log:printError("Meet event payload had none of 'recording', 'transcript', 'smartNote'; ignoring.");
             return <http:Ok>{body: {message: "ignored"}};
         }
 
-        if result is error {
-            log:printError("Failed to process Meet event.", result);
-            return <http:ServiceUnavailable>{body: {message: "Failed to process Meet event; retry."}};
+        // A redelivery while this artifact is being processed, or soon after it failed, is
+        // turned away before it reaches CES or drive-service -- see attempt_guard.bal.
+        int? ticket = claimAttempt(artifactName, time:monotonicNow());
+        if ticket is () {
+            log:printDebug(string `${artifactName} was attempted too recently; deferring this delivery.`);
+            return <http:ServiceUnavailable>{body: {message: "Attempted too recently; retry later."}};
         }
-        return <http:Ok>{body: {message: "ok"}};
+
+        error? result;
+        if recording is record {string name;} {
+            result = processRecordingReady(artifactName);
+        } else if transcript is record {string name;} {
+            result = processTranscriptReady(artifactName);
+        } else {
+            result = processSmartNotesReady(artifactName);
+        }
+
+        if result is () {
+            attemptFinished(artifactName, ticket);
+            return <http:Ok>{body: {message: "ok"}};
+        }
+
+        log:printError("Failed to process Meet event.", result);
+        if shouldGiveUp(envelope.message?.publishTime, time:utcNow()) {
+            attemptFinished(artifactName, ticket);
+            log:printError(string `Gave up processing ${artifactName}: its notification is over 24 hours old ` +
+                    "and still fails. Its file is in Drive but not on the calendar event; attach it by hand.");
+            return <http:Ok>{body: {message: "given up"}};
+        }
+        attemptFailed(artifactName, ticket, time:monotonicNow());
+        return <http:ServiceUnavailable>{body: {message: "Failed to process Meet event; retry."}};
     }
 }
 

@@ -31,7 +31,20 @@ final http:Client calendarClient = check new (calendarBaseUrl, {
     },
     httpVersion: http:HTTP_1_1,
     http1Settings: {keepAlive: http:KEEPALIVE_NEVER},
+    timeout: REQUEST_TIMEOUT_SECONDS,
     retryConfig: {
         ...retryConfig
     }
 });
+
+# Builds the error for a CES response that was not the success status. The body is read as
+# text, not JSON: when CES is overloaded the answer comes from the proxy in front of it, as
+# plain text ("upstream connect error ... reset reason: overflow"), and parsing that as JSON
+# would replace the real status and message with a JSON parse error.
+#
+# + response - The unsuccessful response
+# + return - An error carrying the status code and the body as sent
+isolated function responseError(http:Response response) returns error {
+    string|error body = response.getTextPayload();
+    return error(string `Status: ${response.statusCode}, Response: ${body is string ? body : "<unreadable body>"}`);
+}
