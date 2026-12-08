@@ -437,3 +437,18 @@ public type AccountPurgeCandidate record {|
     string? transcriptFileId;
     string? smartNotesFileId;
 |};
+
+# [Database] The file ids on a meeting row, read under lock by the account purge.
+#
+# + recordingFileId - Drive file ID of the recording
+# + transcriptFileId - Drive file ID of the transcript
+# + smartNotesFileId - Drive file ID of the smart notes
+type AccountMeetingFileColumns record {|
+    string? recordingFileId;
+    string? transcriptFileId;
+    string? smartNotesFileId;
+|};
+
+# A file reached a meeting while the account purge was deleting it, so the meeting was kept for
+# the purge to retry.
+public type NewFilesArrived distinct error;

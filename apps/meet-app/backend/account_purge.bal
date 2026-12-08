@@ -136,6 +136,8 @@ isolated function runAccountPurge(string accountId, string[] requestedOpportunit
     AccountPurgeItem[] items = [];
     // The meetings whose files are all gone, which go on to echo-backend and the database.
     AccountPurgeItem[] filesDeleted = [];
+    // The files deleted per meeting, which the row delete checks are still all it has.
+    map<string[]> deletedFiles = {};
     foreach database:AccountPurgeCandidate candidate in candidates {
         string[]|error fileIds = accountMeetingFileIds(candidate);
         if fileIds is error {
@@ -169,6 +171,7 @@ isolated function runAccountPurge(string accountId, string[] requestedOpportunit
             continue;
         }
         filesDeleted.push(item);
+        deletedFiles[candidate.meetingId.toString()] = fileIds;
     }
 
     if dryRun {
@@ -202,7 +205,13 @@ isolated function runAccountPurge(string accountId, string[] requestedOpportunit
         echoOpportunityIds = echoResult.opportunityIds;
         int[] deletedMeetingIds = [];
         foreach AccountPurgeItem item in filesDeleted {
-            boolean|error deleted = database:deleteAccountMeeting(item.meetingId, accountId);
+            boolean|database:NewFilesArrived|error deleted = database:deleteAccountMeeting(item.meetingId,
+                    accountId, deletedFiles[item.meetingId.toString()] ?: []);
+            if deleted is database:NewFilesArrived {
+                log:printWarn(string `Account purge: kept meeting ${item.meetingId} for a retry.`, deleted);
+                item.status = NEW_FILES_ARRIVED;
+                continue;
+            }
             if deleted is error {
                 log:printError(string `Account purge: could not delete meeting ${item.meetingId}.`, deleted);
                 item.status = DB_DELETE_FAILED;

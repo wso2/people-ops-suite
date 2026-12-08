@@ -303,7 +303,10 @@ public enum AccountPurgeStatus {
     # kept so a later run can retry
     ECHO_PURGE_FAILED,
     # The files and the analysis are gone but the meeting's rows could not be deleted
-    DB_DELETE_FAILED
+    DB_DELETE_FAILED,
+    # Meet delivered another file while the meeting was being purged; its rows are kept so a
+    # retry deletes that file too
+    NEW_FILES_ARRIVED
 }
 
 # One meeting in an account purge response.

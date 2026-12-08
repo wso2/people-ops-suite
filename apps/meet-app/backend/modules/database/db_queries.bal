@@ -794,15 +794,23 @@ isolated function upsertMeetingPartQuery(PartKind kind, MeetingPartPayload paylo
     [sql:ParameterizedQuery, sql:ParameterizedQuery] [partTableName, nameColumn] = partTable(kind);
     return sql:queryConcat(`INSERT INTO `, partTableName, ` (meeting_id, `, nameColumn, `, conference_record, drive_file_id,
             start_time, end_time, state, created_by, updated_by)
-        VALUES (${payload.meetingId}, ${payload.name}, ${payload.conferenceRecord}, ${payload.driveFileId},
-            ${startTime}, ${endTime}, ${payload.state}, ${actor}, ${actor})
+        -- Read from the meeting row, not VALUES: the read takes a shared lock on it, so this
+        -- waits while the account purge deletes the meeting, and then writes nothing. The
+        -- part table's columns are qualified below, since meeting has columns of the same names.
+        SELECT ${payload.meetingId}, ${payload.name}, ${payload.conferenceRecord}, ${payload.driveFileId},
+            ${startTime}, ${endTime}, ${payload.state}, ${actor}, ${actor}
+        FROM meeting
+        WHERE meeting.meeting_id = ${payload.meetingId}
         ON DUPLICATE KEY UPDATE
-            conference_record = IF(VALUES(conference_record) IS NULL, conference_record, VALUES(conference_record)),
-            drive_file_id = VALUES(drive_file_id),
-            start_time = IF(VALUES(start_time) IS NULL, start_time, VALUES(start_time)),
-            end_time = IF(VALUES(end_time) IS NULL, end_time, VALUES(end_time)),
-            state = VALUES(state),
-            updated_by = VALUES(updated_by)`);
+            `, partTableName, `.conference_record = IF(VALUES(conference_record) IS NULL,
+                `, partTableName, `.conference_record, VALUES(conference_record)),
+            `, partTableName, `.drive_file_id = VALUES(drive_file_id),
+            `, partTableName, `.start_time = IF(VALUES(start_time) IS NULL, `, partTableName, `.start_time,
+                VALUES(start_time)),
+            `, partTableName, `.end_time = IF(VALUES(end_time) IS NULL, `, partTableName, `.end_time,
+                VALUES(end_time)),
+            `, partTableName, `.state = VALUES(state),
+            `, partTableName, `.updated_by = VALUES(updated_by)`);
 }
 
 # Build the update that gives a part copied in by the V6 migration its real Meet name, found
@@ -1084,6 +1092,45 @@ isolated function countAccountUpcomingMeetingsQuery(string accountId, string cut
 # + return - sql:ParameterizedQuery - Select query
 isolated function getUtcNowQuery() returns sql:ParameterizedQuery =>
     `SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d %H:%i:%s') AS now`;
+
+# Build query to lock one of a Salesforce Account's meetings for its purge, reading the file
+# ids on its row. Part writes (upsertMeetingPartQuery) read this row with a shared lock, so
+# they wait until the purge commits and then find the meeting gone.
+#
+# + meetingId - The meeting
+# + accountId - Salesforce Account Id the meeting must belong to
+# + return - sql:ParameterizedQuery - Locking select on the meeting table
+isolated function lockAccountMeetingQuery(int meetingId, string accountId) returns sql:ParameterizedQuery =>
+`
+    SELECT
+        drive_file_id AS recordingFileId,
+        transcript_file_id AS transcriptFileId,
+        smart_notes_file_id AS smartNotesFileId
+    FROM meeting
+    WHERE meeting_id = ${meetingId}
+        AND account_id = ${accountId}
+    FOR UPDATE
+`;
+
+# Build query to read the Drive files of one kind of a meeting's parts. The account purge reads
+# it after locking the meeting row, so no part write can be in flight; it is not a locking read,
+# so it does not hold up other meetings' parts.
+#
+# + kind - Which kind of part
+# + meetingId - The meeting
+# + return - sql:ParameterizedQuery - Select query on the kind's table
+isolated function meetingPartFilesQuery(PartKind kind, int meetingId) returns sql:ParameterizedQuery {
+    [sql:ParameterizedQuery, sql:ParameterizedQuery] [partTableName, _] = partTable(kind);
+    return sql:queryConcat(`SELECT drive_file_id AS driveFileId FROM `, partTableName,
+            ` WHERE meeting_id = ${meetingId}`);
+}
+
+# Build query to check whether a meeting row exists.
+#
+# + meetingId - The meeting
+# + return - sql:ParameterizedQuery - Count query for the meeting table
+isolated function countMeetingQuery(int meetingId) returns sql:ParameterizedQuery =>
+    `SELECT COUNT(*) AS total FROM meeting WHERE meeting_id = ${meetingId}`;
 
 # Build query to remember a purged meeting's Meet space, before its row is deleted. The
 # account is matched, as in the delete.

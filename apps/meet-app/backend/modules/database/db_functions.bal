@@ -316,14 +316,24 @@ public isolated function fetchLeadBackfillCandidates(string inboundMeetingType, 
 # + kind - Which kind of part
 # + payload - Details to write
 # + actor - User performing the write
-# + return - Error if the write fails
+# + return - Error if the write fails, or if the meeting no longer exists (purged meanwhile)
 public isolated function upsertMeetingPart(PartKind kind, MeetingPartPayload payload, string actor) returns error? {
     string? startTime = toDbDateTime(payload.startTime);
     string? endTime = toDbDateTime(payload.endTime);
     // Renames the placeholder when there is one; a no-op otherwise. Either way the upsert then
     // finds or creates the row by the real name and writes the state.
     _ = check databaseClient->execute(adoptLegacyPartQuery(kind, payload, startTime, endTime, actor));
-    _ = check databaseClient->execute(upsertMeetingPartQuery(kind, payload, startTime, endTime, actor));
+    sql:ExecutionResult result =
+        check databaseClient->execute(upsertMeetingPartQuery(kind, payload, startTime, endTime, actor));
+    if result.affectedRowCount == 0 {
+        // Nothing written: either the part already held these values, or its meeting is gone.
+        // A meeting purged with its Salesforce Account is the second: fail, so the Meet event is
+        // redelivered and the handler, finding no meeting, deletes the late file.
+        record {int total;} meeting = check databaseClient->queryRow(countMeetingQuery(payload.meetingId));
+        if meeting.total == 0 {
+            return error(string `Meeting ${payload.meetingId} no longer exists; its ${kind} was not stored.`);
+        }
+    }
 }
 
 # Fetches one part by its Meet name.
@@ -522,15 +532,60 @@ public isolated function isPurgedMeetingSpace(string spaceName) returns boolean|
 # notes rows, and remembers its Meet space so the meeting is never registered again and a
 # file of it that arrives late is deleted.
 #
+# Runs as one transaction that first locks the meeting row. A Meet artifact handler that
+# writes a part meanwhile waits on that lock (the part's foreign key needs it), and once the
+# row is gone its write fails, so Pub/Sub redelivers and the late file is deleted. A part
+# written before the lock is caught here: if the meeting now has a file the purge did not
+# delete, nothing is deleted and NewFilesArrived is returned, so the purge retries.
+#
 # + meetingId - The meeting
 # + accountId - Salesforce Account Id the meeting must belong to
-# + return - True if the row was deleted, false if it was already gone, or Error
-public isolated function deleteAccountMeeting(int meetingId, string accountId) returns boolean|error {
-    // The space is remembered first: if the delete then fails, a retry deletes the row, and
-    // until then registration already leaves the space alone.
-    _ = check databaseClient->execute(markPurgedMeetingSpaceQuery(meetingId, accountId));
-    sql:ExecutionResult result = check databaseClient->execute(deleteAccountMeetingQuery(meetingId, accountId));
-    return result.affectedRowCount == 1;
+# + deletedFileIds - The Drive files the purge already deleted for this meeting
+# + return - True if the row was deleted, false if it was already gone, NewFilesArrived, or Error
+public isolated function deleteAccountMeeting(int meetingId, string accountId, string[] deletedFileIds)
+        returns boolean|NewFilesArrived|error {
+    string[] arrived = [];
+    boolean deleted = false;
+    transaction {
+        AccountMeetingFileColumns|sql:Error row =
+            databaseClient->queryRow(lockAccountMeetingQuery(meetingId, accountId));
+        if row is sql:Error && row !is sql:NoRowsError {
+            fail row;
+        }
+        if row is AccountMeetingFileColumns {
+            string?[] current = [row.recordingFileId, row.transcriptFileId, row.smartNotesFileId];
+            PartKind[] kinds = [RECORDING_PART, TRANSCRIPT_PART, SMART_NOTE_PART];
+            foreach PartKind kind in kinds {
+                stream<record {|string? driveFileId;|}, sql:Error?> parts =
+                    databaseClient->query(meetingPartFilesQuery(kind, meetingId));
+                string?[] partFiles = check from record {|string? driveFileId;|} part in parts
+                    select part.driveFileId;
+                current.push(...partFiles);
+            }
+            foreach string? fileId in current {
+                if fileId is string && fileId.trim() != "" && deletedFileIds.indexOf(fileId) == ()
+                        && arrived.indexOf(fileId) == () {
+                    arrived.push(fileId);
+                }
+            }
+            if arrived.length() == 0 {
+                _ = check databaseClient->execute(markPurgedMeetingSpaceQuery(meetingId, accountId));
+                sql:ExecutionResult result =
+                    check databaseClient->execute(deleteAccountMeetingQuery(meetingId, accountId));
+                deleted = result.affectedRowCount == 1;
+            }
+        }
+        if arrived.length() > 0 {
+            rollback;
+        } else {
+            check commit;
+        }
+    }
+    if arrived.length() > 0 {
+        return error NewFilesArrived(string `${arrived.length()} file(s) arrived for meeting ${meetingId} ` +
+                "while it was being purged.");
+    }
+    return deleted;
 }
 
 # Reads the Opportunity ids of a Salesforce Account's unmatched link choices.
