@@ -422,8 +422,7 @@ isolated function upsertMeetRecordingQuery(MeetRecordingPayload payload, string 
         created_by,
         updated_by
     )
-    VALUES
-    (
+    SELECT
         ${payload.title},
         ${payload.spaceName},
         ${payload.googleEventId},
@@ -440,7 +439,10 @@ isolated function upsertMeetRecordingQuery(MeetRecordingPayload payload, string 
         ${ACTIVE},
         ${actor},
         ${actor}
-    )
+    FROM DUAL
+    -- A purged meeting's space is never registered again: the Calendar event is kept, and a
+    -- later change to it must not bring the customer's meeting back (MeetApp V8).
+    WHERE NOT EXISTS (SELECT 1 FROM purged_meeting_space WHERE space_name = ${payload.spaceName})
     ON DUPLICATE KEY UPDATE
         meeting_id = LAST_INSERT_ID(meeting_id),
         title = VALUES(title),
@@ -496,8 +498,7 @@ isolated function registerMeetRecordingQuery(MeetRecordingPayload payload, strin
         created_by,
         updated_by
     )
-    VALUES
-    (
+    SELECT
         ${payload.title},
         ${payload.spaceName},
         ${payload.googleEventId},
@@ -519,7 +520,10 @@ isolated function registerMeetRecordingQuery(MeetRecordingPayload payload, strin
         ${ACTIVE},
         ${actor},
         ${actor}
-    )
+    FROM DUAL
+    -- A purged meeting's space is never registered again: the Calendar event is kept, and a
+    -- later change to it must not bring the customer's meeting back (MeetApp V8).
+    WHERE NOT EXISTS (SELECT 1 FROM purged_meeting_space WHERE space_name = ${payload.spaceName})
     ON DUPLICATE KEY UPDATE
         meeting_id = LAST_INSERT_ID(meeting_id),
         title = VALUES(title),
@@ -1072,6 +1076,29 @@ isolated function countAccountUpcomingMeetingsQuery(string accountId) returns sq
     WHERE account_id = ${accountId}
         AND end_time > UTC_TIMESTAMP()
 `;
+
+# Build query to remember a purged meeting's Meet space, before its row is deleted. The
+# account is matched, as in the delete.
+#
+# + meetingId - The meeting
+# + accountId - Salesforce Account Id the meeting must belong to
+# + return - sql:ParameterizedQuery - Insert query for the purged_meeting_space table
+isolated function markPurgedMeetingSpaceQuery(int meetingId, string accountId) returns sql:ParameterizedQuery =>
+`
+    INSERT IGNORE INTO purged_meeting_space (space_name)
+    SELECT space_name
+    FROM meeting
+    WHERE meeting_id = ${meetingId}
+        AND account_id = ${accountId}
+        AND space_name IS NOT NULL
+`;
+
+# Build query to check whether a Meet space belonged to a purged meeting.
+#
+# + spaceName - Meet space resource name
+# + return - sql:ParameterizedQuery - Count query for the purged_meeting_space table
+isolated function countPurgedMeetingSpaceQuery(string spaceName) returns sql:ParameterizedQuery =>
+    `SELECT COUNT(*) AS total FROM purged_meeting_space WHERE space_name = ${spaceName}`;
 
 # Build query to delete one of a Salesforce Account's meetings. The part tables' rows go with
 # it (ON DELETE CASCADE). The account is matched too, so an id can never delete another

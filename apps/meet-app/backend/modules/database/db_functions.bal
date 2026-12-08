@@ -173,10 +173,10 @@ public isolated function getMeetingIdsByRegions(string startTime, string endTime
 #
 # + payload - Details to write
 # + actor - User performing the write
-# + return - The row's meeting_id, or Error
+# + return - The row's meeting_id (0 if its space was purged and nothing was written), or Error
 public isolated function upsertMeetRecording(MeetRecordingPayload payload, string actor) returns int|error {
     sql:ExecutionResult result = check databaseClient->execute(upsertMeetRecordingQuery(payload, actor));
-    return result.lastInsertId.ensureType(int);
+    return writtenMeetingId(result);
 }
 
 # Registers (or refreshes non-recording details of) an auto-recorded meeting row, keyed by
@@ -186,10 +186,10 @@ public isolated function upsertMeetRecording(MeetRecordingPayload payload, strin
 #
 # + payload - Details to write
 # + actor - User performing the write
-# + return - The row's meeting_id, or Error
+# + return - The row's meeting_id (0 if its space was purged and nothing was written), or Error
 public isolated function registerMeetRecording(MeetRecordingPayload payload, string actor) returns int|error {
     sql:ExecutionResult result = check databaseClient->execute(registerMeetRecordingQuery(payload, actor));
-    return result.lastInsertId.ensureType(int);
+    return writtenMeetingId(result);
 }
 
 # Gets the stored Calendar-watch sync token, if one's been set yet.
@@ -497,13 +497,27 @@ public isolated function countAccountUpcomingMeetings(string accountId) returns 
     return row.total;
 }
 
+# Whether a Meet space belonged to a purged meeting, so a file of it that arrives late must
+# be deleted rather than attached.
+#
+# + spaceName - Meet space resource name
+# + return - True if it was purged, or Error
+public isolated function isPurgedMeetingSpace(string spaceName) returns boolean|error {
+    record {int total;} row = check databaseClient->queryRow(countPurgedMeetingSpaceQuery(spaceName));
+    return row.total > 0;
+}
+
 # Deletes one of a Salesforce Account's meetings, with its recording, transcript and smart
-# notes rows.
+# notes rows, and remembers its Meet space so the meeting is never registered again and a
+# file of it that arrives late is deleted.
 #
 # + meetingId - The meeting
 # + accountId - Salesforce Account Id the meeting must belong to
 # + return - True if the row was deleted, false if it was already gone, or Error
 public isolated function deleteAccountMeeting(int meetingId, string accountId) returns boolean|error {
+    // The space is remembered first: if the delete then fails, a retry deletes the row, and
+    // until then registration already leaves the space alone.
+    _ = check databaseClient->execute(markPurgedMeetingSpaceQuery(meetingId, accountId));
     sql:ExecutionResult result = check databaseClient->execute(deleteAccountMeetingQuery(meetingId, accountId));
     return result.affectedRowCount == 1;
 }
