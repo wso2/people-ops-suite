@@ -289,3 +289,70 @@ isolated function leadBackfillItem(database:LeadBackfillCandidate candidate, str
     leadCompany,
     status
 };
+
+# What the account purge did, or would do, for one meeting.
+public enum AccountPurgeStatus {
+    # Dry run: the meeting, its files and its analysis would be erased
+    WOULD_PURGE,
+    # The files, echo-backend's analysis and the meeting's rows were erased
+    PURGED,
+    # A Drive file could not be deleted. Others of the meeting may already be gone; echo-backend
+    # and the rows were not touched. Retry the call
+    DRIVE_DELETE_FAILED,
+    # echo-backend could not erase the analysis; the files are gone but the meeting's rows are
+    # kept so a later run can retry
+    ECHO_PURGE_FAILED,
+    # The files and the analysis are gone but the meeting's rows could not be deleted
+    DB_DELETE_FAILED,
+    # Meet delivered another file while the meeting was being purged; its rows are kept so a
+    # retry deletes that file too
+    NEW_FILES_ARRIVED
+}
+
+# One meeting in an account purge response.
+public type AccountPurgeItem record {|
+    # Meeting ID
+    int meetingId;
+    # Start time of the meeting
+    string startTime;
+    # Drive files (recordings, transcripts, smart notes) the meeting had
+    int files;
+    # Of those, files Drive no longer had, so nothing needed deleting
+    int filesAlreadyGone;
+    # What happened
+    AccountPurgeStatus status;
+|};
+
+# One batch of the account purge.
+public type AccountPurgeResponse record {|
+    # Salesforce Account Id
+    string accountId;
+    # Whether this was a dry run (nothing deleted)
+    boolean dryRun;
+    # True when every step of this batch succeeded (always, in a dry run). False is answered
+    # with 502: repeat the same call, every step is safe to repeat
+    boolean complete;
+    # The ended meetings looked at in this batch
+    AccountPurgeItem[] meetings;
+    # Opportunities whose MEDDPICC data echo-backend erased in this batch, including ones it
+    # knew to belong to the account; empty in a dry run
+    string[] echoOpportunityIds;
+    # Unmatched link choices deleted; reported on the last batch only
+    int? pendingLinksDeleted;
+    # Meetings of the account that have not ended yet and were left in place; reported on the
+    # last batch only. Cancel them, or run the purge again once they have ended.
+    int? upcomingMeetings;
+    # Pass as afterMeetingId to get the next batch; () when this was the last one
+    int? nextAfterMeetingId;
+|};
+
+# Request body of the account purge. Optional: the purge also finds the Account's meetings and
+# deals on its own.
+#
+# + opportunityIds - The Account's Opportunity ids, as the caller knew them before the Account
+# was deleted. Catches deals neither meet-app nor echo-backend linked to the Account.
+#
+# Open, so fields an integration sends for its own use do not fail the binding.
+public type AccountPurgeRequest record {
+    string[] opportunityIds = [];
+};

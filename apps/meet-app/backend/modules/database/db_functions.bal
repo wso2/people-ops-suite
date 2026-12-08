@@ -173,10 +173,10 @@ public isolated function getMeetingIdsByRegions(string startTime, string endTime
 #
 # + payload - Details to write
 # + actor - User performing the write
-# + return - The row's meeting_id, or Error
+# + return - The row's meeting_id (0 if its space was purged and nothing was written), or Error
 public isolated function upsertMeetRecording(MeetRecordingPayload payload, string actor) returns int|error {
     sql:ExecutionResult result = check databaseClient->execute(upsertMeetRecordingQuery(payload, actor));
-    return result.lastInsertId.ensureType(int);
+    return writtenMeetingId(result);
 }
 
 # Registers (or refreshes non-recording details of) an auto-recorded meeting row, keyed by
@@ -186,10 +186,10 @@ public isolated function upsertMeetRecording(MeetRecordingPayload payload, strin
 #
 # + payload - Details to write
 # + actor - User performing the write
-# + return - The row's meeting_id, or Error
+# + return - The row's meeting_id (0 if its space was purged and nothing was written), or Error
 public isolated function registerMeetRecording(MeetRecordingPayload payload, string actor) returns int|error {
     sql:ExecutionResult result = check databaseClient->execute(registerMeetRecordingQuery(payload, actor));
-    return result.lastInsertId.ensureType(int);
+    return writtenMeetingId(result);
 }
 
 # Gets the stored Calendar-watch sync token, if one's been set yet.
@@ -316,14 +316,24 @@ public isolated function fetchLeadBackfillCandidates(string inboundMeetingType, 
 # + kind - Which kind of part
 # + payload - Details to write
 # + actor - User performing the write
-# + return - Error if the write fails
+# + return - Error if the write fails, or if the meeting no longer exists (purged meanwhile)
 public isolated function upsertMeetingPart(PartKind kind, MeetingPartPayload payload, string actor) returns error? {
     string? startTime = toDbDateTime(payload.startTime);
     string? endTime = toDbDateTime(payload.endTime);
     // Renames the placeholder when there is one; a no-op otherwise. Either way the upsert then
     // finds or creates the row by the real name and writes the state.
     _ = check databaseClient->execute(adoptLegacyPartQuery(kind, payload, startTime, endTime, actor));
-    _ = check databaseClient->execute(upsertMeetingPartQuery(kind, payload, startTime, endTime, actor));
+    sql:ExecutionResult result =
+        check databaseClient->execute(upsertMeetingPartQuery(kind, payload, startTime, endTime, actor));
+    if result.affectedRowCount == 0 {
+        // Nothing written: either the part already held these values, or its meeting is gone.
+        // A meeting purged with its Salesforce Account is the second: fail, so the Meet event is
+        // redelivered and the handler, finding no meeting, deletes the late file.
+        record {int total;} meeting = check databaseClient->queryRow(countMeetingQuery(payload.meetingId));
+        if meeting.total == 0 {
+            return error(string `Meeting ${payload.meetingId} no longer exists; its ${kind} was not stored.`);
+        }
+    }
 }
 
 # Fetches one part by its Meet name.
@@ -471,5 +481,129 @@ public isolated function deletePendingMeetingLink(PendingMeetingLink link) retur
 # + return - How many were deleted, or Error
 public isolated function deleteStalePendingMeetingLinks(int days) returns int|error {
     sql:ExecutionResult result = check databaseClient->execute(deleteStalePendingMeetingLinksQuery(days));
+    return result.affectedRowCount ?: 0;
+}
+
+# Fetches a batch of a Salesforce Account's ended meetings for the account purge.
+#
+# + accountId - Salesforce Account Id
+# + cutoff - Meetings that ended at or before this time (from fetchUtcNow)
+# + afterMeetingId - Only meetings with a larger id (the cursor)
+# + 'limit - Most meetings to return
+# + return - The meetings, oldest id first, or Error
+public isolated function fetchAccountPurgeCandidates(string accountId, string cutoff, int afterMeetingId,
+        int 'limit) returns AccountPurgeCandidate[]|error {
+    stream<AccountPurgeCandidate, error?> resultStream = databaseClient->query(
+            getAccountPurgeCandidatesQuery(accountId, cutoff, afterMeetingId, 'limit));
+    return from AccountPurgeCandidate candidate in resultStream
+        select candidate;
+}
+
+# Counts a Salesforce Account's meetings that have not ended yet.
+#
+# + accountId - Salesforce Account Id
+# + cutoff - The cutoff the batch selected meetings with
+# + return - The count, or Error
+public isolated function countAccountUpcomingMeetings(string accountId, string cutoff) returns int|error {
+    record {int total;} row = check databaseClient->queryRow(countAccountUpcomingMeetingsQuery(accountId, cutoff));
+    return row.total;
+}
+
+# Reads the database's current UTC time, as the cutoff of one purge batch: one value for
+# both the meetings it purges and the ones it reports as not ended.
+#
+# + return - The time (`yyyy-MM-dd HH:mm:ss`), or Error
+public isolated function fetchUtcNow() returns string|error {
+    record {string now;} row = check databaseClient->queryRow(getUtcNowQuery());
+    return row.now;
+}
+
+# Whether a Meet space belonged to a purged meeting, so a file of it that arrives late must
+# be deleted rather than attached.
+#
+# + spaceName - Meet space resource name
+# + return - True if it was purged, or Error
+public isolated function isPurgedMeetingSpace(string spaceName) returns boolean|error {
+    record {int total;} row = check databaseClient->queryRow(countPurgedMeetingSpaceQuery(spaceName));
+    return row.total > 0;
+}
+
+# Deletes one of a Salesforce Account's meetings, with its recording, transcript and smart
+# notes rows, and remembers its Meet space so the meeting is never registered again and a
+# file of it that arrives late is deleted.
+#
+# Runs as one transaction that first locks the meeting row. A Meet artifact handler that
+# writes a part meanwhile waits on that lock (the part's foreign key needs it), and once the
+# row is gone its write fails, so Pub/Sub redelivers and the late file is deleted. A part
+# written before the lock is caught here: if the meeting now has a file the purge did not
+# delete, nothing is deleted and NewFilesArrived is returned, so the purge retries.
+#
+# + meetingId - The meeting
+# + accountId - Salesforce Account Id the meeting must belong to
+# + deletedFileIds - The Drive files the purge already deleted for this meeting
+# + return - True if the row was deleted, false if it was already gone, NewFilesArrived, or Error
+public isolated function deleteAccountMeeting(int meetingId, string accountId, string[] deletedFileIds)
+        returns boolean|NewFilesArrived|error {
+    string[] arrived = [];
+    boolean deleted = false;
+    transaction {
+        AccountMeetingFileColumns|sql:Error row =
+            databaseClient->queryRow(lockAccountMeetingQuery(meetingId, accountId));
+        if row is sql:Error && row !is sql:NoRowsError {
+            fail row;
+        }
+        if row is AccountMeetingFileColumns {
+            string?[] current = [row.recordingFileId, row.transcriptFileId, row.smartNotesFileId];
+            PartKind[] kinds = [RECORDING_PART, TRANSCRIPT_PART, SMART_NOTE_PART];
+            foreach PartKind kind in kinds {
+                stream<record {|string? driveFileId;|}, sql:Error?> parts =
+                    databaseClient->query(meetingPartFilesQuery(kind, meetingId));
+                string?[] partFiles = check from record {|string? driveFileId;|} part in parts
+                    select part.driveFileId;
+                current.push(...partFiles);
+            }
+            foreach string? fileId in current {
+                if fileId is string && fileId.trim() != "" && deletedFileIds.indexOf(fileId) == ()
+                        && arrived.indexOf(fileId) == () {
+                    arrived.push(fileId);
+                }
+            }
+            if arrived.length() == 0 {
+                _ = check databaseClient->execute(markPurgedMeetingSpaceQuery(meetingId, accountId));
+                sql:ExecutionResult result =
+                    check databaseClient->execute(deleteAccountMeetingQuery(meetingId, accountId));
+                deleted = result.affectedRowCount == 1;
+            }
+        }
+        if arrived.length() > 0 {
+            rollback;
+        } else {
+            check commit;
+        }
+    }
+    if arrived.length() > 0 {
+        return error NewFilesArrived(string `${arrived.length()} file(s) arrived for meeting ${meetingId} ` +
+                "while it was being purged.");
+    }
+    return deleted;
+}
+
+# Reads the Opportunity ids of a Salesforce Account's unmatched link choices.
+#
+# + accountId - Salesforce Account Id
+# + return - The Opportunity ids, or Error
+public isolated function fetchAccountPendingLinkOpportunities(string accountId) returns string[]|error {
+    stream<record {|string opportunityId;|}, error?> resultStream = databaseClient->query(
+            getAccountPendingLinkOpportunitiesQuery(accountId));
+    return from record {|string opportunityId;|} row in resultStream
+        select row.opportunityId;
+}
+
+# Deletes a Salesforce Account's unmatched link choices.
+#
+# + accountId - Salesforce Account Id
+# + return - How many were deleted, or Error
+public isolated function deleteAccountPendingLinks(string accountId) returns int|error {
+    sql:ExecutionResult result = check databaseClient->execute(deleteAccountPendingLinksQuery(accountId));
     return result.affectedRowCount ?: 0;
 }

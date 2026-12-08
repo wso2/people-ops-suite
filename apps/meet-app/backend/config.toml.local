@@ -168,6 +168,15 @@ clientSecret = ""
     echoAddonTokenIssuer = ""
     echoAddonJwksUrl = ""
 
+    # Account purge listener: POST /accounts/{accountId}/purge erases a deleted Salesforce
+    # Account's meetings (Drive files, echo-backend's MEDDPICC data, the rows here). Expose it
+    # in Choreo as its own endpoint, Organization visibility, gateway security ON; the caller's
+    # Choreo app must subscribe to it. See docs/account-purge-api.md.
+    accountPurgeListenerPort = 9096
+    # Client ids of the services allowed to call it (the `azp` / `client_id` of their token).
+    # Empty = Sales admins only.
+    accountPurgeAllowedClients = []
+
     # Pub/Sub push authentication for the /meet-artifacts (9091) endpoint. This endpoint is
     # unauthenticated at the gateway (Google's push carries no gateway credential), so the
     # caller is verified here via the Google-signed OIDC token Pub/Sub attaches when the push

@@ -240,6 +240,25 @@ service /meet\-artifacts on new http:Listener(meetEventsListenerPort) {
     }
 }
 
+# Handles a recording, transcript or smart notes file whose space has no meeting row. When the
+# space belonged to a meeting purged with its Salesforce Account, the file arrived after the
+# purge and is deleted, so the customer's data does not stay in Drive. An error is returned if
+# that delete fails, so Pub/Sub redelivers the event and the delete is retried. Any other
+# untracked space is skipped, as before.
+#
+# + spaceName - Meet space resource name
+# + fileId - The file's Drive file ID
+# + return - Error if the late file of a purged meeting could not be deleted
+isolated function handleUntrackedArtifact(string spaceName, string fileId) returns error? {
+    if !check database:isPurgedMeetingSpace(spaceName) {
+        log:printError(string `No registered event found for space ${spaceName}; skipping.`);
+        return;
+    }
+    boolean deleted = check driveservice:deleteFile(fileId);
+    log:printInfo(string `Deleted Drive file ${fileId} that arrived after its meeting (space ${spaceName}) ` +
+            string `was purged${deleted ? "" : "; it was already gone"}.`);
+}
+
 isolated function processRecordingReady(string recordingName) returns error? {
     // The recording lookup goes through drive-service (Meet-read scope, narrowly held
     // alongside Drive on the Shared Account's own refresh token); the attach still goes
@@ -250,8 +269,7 @@ isolated function processRecordingReady(string recordingName) returns error? {
 
     database:MeetRecordingRow? tracked = check database:getMeetRecordingBySpaceName(spaceName);
     if tracked is () {
-        log:printError(string `No registered event found for space ${spaceName}; skipping.`);
-        return;
+        return handleUntrackedArtifact(spaceName, fileId);
     }
 
     // A call can hold several recordings -- each stop and restart is its own resource -- so
@@ -371,8 +389,7 @@ isolated function processTranscriptReady(string transcriptName) returns error? {
 
     database:MeetRecordingRow? tracked = check database:getMeetRecordingBySpaceName(spaceName);
     if tracked is () {
-        log:printError(string `No registered event found for space ${spaceName}; skipping.`);
-        return;
+        return handleUntrackedArtifact(spaceName, fileId);
     }
 
     // Pub/Sub redelivers whenever it does not get a 200 in time, and without this the
@@ -468,8 +485,7 @@ isolated function processSmartNotesReady(string smartNotesName) returns error? {
 
     database:MeetRecordingRow? tracked = check database:getMeetRecordingBySpaceName(spaceName);
     if tracked is () {
-        log:printError(string `No registered event found for space ${spaceName}; skipping.`);
-        return;
+        return handleUntrackedArtifact(spaceName, fileId);
     }
 
     // Pub/Sub redelivers whenever it does not get a 200 in time, and without this the

@@ -422,8 +422,7 @@ isolated function upsertMeetRecordingQuery(MeetRecordingPayload payload, string 
         created_by,
         updated_by
     )
-    VALUES
-    (
+    SELECT
         ${payload.title},
         ${payload.spaceName},
         ${payload.googleEventId},
@@ -440,7 +439,10 @@ isolated function upsertMeetRecordingQuery(MeetRecordingPayload payload, string 
         ${ACTIVE},
         ${actor},
         ${actor}
-    )
+    FROM DUAL
+    -- A purged meeting's space is never registered again: the Calendar event is kept, and a
+    -- later change to it must not bring the customer's meeting back (MeetApp V8).
+    WHERE NOT EXISTS (SELECT 1 FROM purged_meeting_space WHERE space_name = ${payload.spaceName})
     ON DUPLICATE KEY UPDATE
         meeting_id = LAST_INSERT_ID(meeting_id),
         title = VALUES(title),
@@ -496,8 +498,7 @@ isolated function registerMeetRecordingQuery(MeetRecordingPayload payload, strin
         created_by,
         updated_by
     )
-    VALUES
-    (
+    SELECT
         ${payload.title},
         ${payload.spaceName},
         ${payload.googleEventId},
@@ -519,7 +520,10 @@ isolated function registerMeetRecordingQuery(MeetRecordingPayload payload, strin
         ${ACTIVE},
         ${actor},
         ${actor}
-    )
+    FROM DUAL
+    -- A purged meeting's space is never registered again: the Calendar event is kept, and a
+    -- later change to it must not bring the customer's meeting back (MeetApp V8).
+    WHERE NOT EXISTS (SELECT 1 FROM purged_meeting_space WHERE space_name = ${payload.spaceName})
     ON DUPLICATE KEY UPDATE
         meeting_id = LAST_INSERT_ID(meeting_id),
         title = VALUES(title),
@@ -790,15 +794,23 @@ isolated function upsertMeetingPartQuery(PartKind kind, MeetingPartPayload paylo
     [sql:ParameterizedQuery, sql:ParameterizedQuery] [partTableName, nameColumn] = partTable(kind);
     return sql:queryConcat(`INSERT INTO `, partTableName, ` (meeting_id, `, nameColumn, `, conference_record, drive_file_id,
             start_time, end_time, state, created_by, updated_by)
-        VALUES (${payload.meetingId}, ${payload.name}, ${payload.conferenceRecord}, ${payload.driveFileId},
-            ${startTime}, ${endTime}, ${payload.state}, ${actor}, ${actor})
+        -- Read from the meeting row, not VALUES: the read takes a shared lock on it, so this
+        -- waits while the account purge deletes the meeting, and then writes nothing. The
+        -- part table's columns are qualified below, since meeting has columns of the same names.
+        SELECT ${payload.meetingId}, ${payload.name}, ${payload.conferenceRecord}, ${payload.driveFileId},
+            ${startTime}, ${endTime}, ${payload.state}, ${actor}, ${actor}
+        FROM meeting
+        WHERE meeting.meeting_id = ${payload.meetingId}
         ON DUPLICATE KEY UPDATE
-            conference_record = IF(VALUES(conference_record) IS NULL, conference_record, VALUES(conference_record)),
-            drive_file_id = VALUES(drive_file_id),
-            start_time = IF(VALUES(start_time) IS NULL, start_time, VALUES(start_time)),
-            end_time = IF(VALUES(end_time) IS NULL, end_time, VALUES(end_time)),
-            state = VALUES(state),
-            updated_by = VALUES(updated_by)`);
+            `, partTableName, `.conference_record = IF(VALUES(conference_record) IS NULL,
+                `, partTableName, `.conference_record, VALUES(conference_record)),
+            `, partTableName, `.drive_file_id = VALUES(drive_file_id),
+            `, partTableName, `.start_time = IF(VALUES(start_time) IS NULL, `, partTableName, `.start_time,
+                VALUES(start_time)),
+            `, partTableName, `.end_time = IF(VALUES(end_time) IS NULL, `, partTableName, `.end_time,
+                VALUES(end_time)),
+            `, partTableName, `.state = VALUES(state),
+            `, partTableName, `.updated_by = VALUES(updated_by)`);
 }
 
 # Build the update that gives a part copied in by the V6 migration its real Meet name, found
@@ -1030,4 +1042,151 @@ isolated function deleteStalePendingMeetingLinksQuery(int days) returns sql:Para
 `
     DELETE FROM pending_meeting_link
     WHERE updated_on < UTC_TIMESTAMP(6) - INTERVAL ${days} DAY
+`;
+
+# Build query to find a Salesforce Account's meetings that have ended, oldest id first, after a
+# cursor, for the account purge. Cancelled meetings are included: their rows still name the
+# customer. A meeting that has not ended yet is left out, since Meet may still be writing its
+# files.
+#
+# + accountId - Salesforce Account Id
+# + cutoff - Meetings that ended at or before this time (`yyyy-MM-dd HH:mm:ss`, UTC)
+# + afterMeetingId - Only meetings with a larger id (the cursor)
+# + 'limit - Most rows to return
+# + return - sql:ParameterizedQuery - Select query for the meeting table
+isolated function getAccountPurgeCandidatesQuery(string accountId, string cutoff, int afterMeetingId, int 'limit)
+        returns sql:ParameterizedQuery =>
+`
+    SELECT
+        meeting_id AS meetingId,
+        title,
+        DATE_FORMAT(start_time, '%Y-%m-%d %H:%i:%s') AS startTime,
+        opportunity_id AS opportunityId,
+        drive_file_id AS recordingFileId,
+        transcript_file_id AS transcriptFileId,
+        smart_notes_file_id AS smartNotesFileId
+    FROM meeting
+    WHERE account_id = ${accountId}
+        AND end_time <= ${cutoff}
+        AND meeting_id > ${afterMeetingId}
+    ORDER BY meeting_id
+    LIMIT ${'limit}
+`;
+
+# Build query to count a Salesforce Account's meetings that have not ended yet, which the
+# account purge leaves in place.
+#
+# + accountId - Salesforce Account Id
+# + cutoff - The same cutoff the batch selected meetings with, so no meeting falls between
+# + return - sql:ParameterizedQuery - Count query for the meeting table
+isolated function countAccountUpcomingMeetingsQuery(string accountId, string cutoff) returns sql:ParameterizedQuery =>
+`
+    SELECT COUNT(*) AS total
+    FROM meeting
+    WHERE account_id = ${accountId}
+        AND end_time > ${cutoff}
+`;
+
+# Build query to read the database's current UTC time, the cutoff of one purge batch.
+#
+# + return - sql:ParameterizedQuery - Select query
+isolated function getUtcNowQuery() returns sql:ParameterizedQuery =>
+    `SELECT DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d %H:%i:%s') AS now`;
+
+# Build query to lock one of a Salesforce Account's meetings for its purge, reading the file
+# ids on its row. Part writes (upsertMeetingPartQuery) read this row with a shared lock, so
+# they wait until the purge commits and then find the meeting gone.
+#
+# + meetingId - The meeting
+# + accountId - Salesforce Account Id the meeting must belong to
+# + return - sql:ParameterizedQuery - Locking select on the meeting table
+isolated function lockAccountMeetingQuery(int meetingId, string accountId) returns sql:ParameterizedQuery =>
+`
+    SELECT
+        drive_file_id AS recordingFileId,
+        transcript_file_id AS transcriptFileId,
+        smart_notes_file_id AS smartNotesFileId
+    FROM meeting
+    WHERE meeting_id = ${meetingId}
+        AND account_id = ${accountId}
+    FOR UPDATE
+`;
+
+# Build query to read the Drive files of one kind of a meeting's parts. The account purge reads
+# it after locking the meeting row, so no part write can be in flight; it is not a locking read,
+# so it does not hold up other meetings' parts.
+#
+# + kind - Which kind of part
+# + meetingId - The meeting
+# + return - sql:ParameterizedQuery - Select query on the kind's table
+isolated function meetingPartFilesQuery(PartKind kind, int meetingId) returns sql:ParameterizedQuery {
+    [sql:ParameterizedQuery, sql:ParameterizedQuery] [partTableName, _] = partTable(kind);
+    return sql:queryConcat(`SELECT drive_file_id AS driveFileId FROM `, partTableName,
+            ` WHERE meeting_id = ${meetingId}`);
+}
+
+# Build query to check whether a meeting row exists.
+#
+# + meetingId - The meeting
+# + return - sql:ParameterizedQuery - Count query for the meeting table
+isolated function countMeetingQuery(int meetingId) returns sql:ParameterizedQuery =>
+    `SELECT COUNT(*) AS total FROM meeting WHERE meeting_id = ${meetingId}`;
+
+# Build query to remember a purged meeting's Meet space, before its row is deleted. The
+# account is matched, as in the delete.
+#
+# + meetingId - The meeting
+# + accountId - Salesforce Account Id the meeting must belong to
+# + return - sql:ParameterizedQuery - Insert query for the purged_meeting_space table
+isolated function markPurgedMeetingSpaceQuery(int meetingId, string accountId) returns sql:ParameterizedQuery =>
+`
+    INSERT IGNORE INTO purged_meeting_space (space_name)
+    SELECT space_name
+    FROM meeting
+    WHERE meeting_id = ${meetingId}
+        AND account_id = ${accountId}
+        AND space_name IS NOT NULL
+`;
+
+# Build query to check whether a Meet space belonged to a purged meeting.
+#
+# + spaceName - Meet space resource name
+# + return - sql:ParameterizedQuery - Count query for the purged_meeting_space table
+isolated function countPurgedMeetingSpaceQuery(string spaceName) returns sql:ParameterizedQuery =>
+    `SELECT COUNT(*) AS total FROM purged_meeting_space WHERE space_name = ${spaceName}`;
+
+# Build query to delete one of a Salesforce Account's meetings. The part tables' rows go with
+# it (ON DELETE CASCADE). The account is matched too, so an id can never delete another
+# customer's meeting.
+#
+# + meetingId - The meeting
+# + accountId - Salesforce Account Id the meeting must belong to
+# + return - sql:ParameterizedQuery - Delete query for the meeting table
+isolated function deleteAccountMeetingQuery(int meetingId, string accountId) returns sql:ParameterizedQuery =>
+`
+    DELETE FROM meeting
+    WHERE meeting_id = ${meetingId}
+        AND account_id = ${accountId}
+`;
+
+# Build query to read the Opportunity ids of a Salesforce Account's unmatched link choices.
+#
+# + accountId - Salesforce Account Id
+# + return - sql:ParameterizedQuery - Select query for the pending_meeting_link table
+isolated function getAccountPendingLinkOpportunitiesQuery(string accountId) returns sql:ParameterizedQuery =>
+`
+    SELECT DISTINCT opportunity_id AS opportunityId
+    FROM pending_meeting_link
+    WHERE account_id = ${accountId}
+        AND opportunity_id IS NOT NULL
+`;
+
+# Build query to delete a Salesforce Account's unmatched link choices.
+#
+# + accountId - Salesforce Account Id
+# + return - sql:ParameterizedQuery - Delete query for the pending_meeting_link table
+isolated function deleteAccountPendingLinksQuery(string accountId) returns sql:ParameterizedQuery =>
+`
+    DELETE FROM pending_meeting_link
+    WHERE account_id = ${accountId}
 `;

@@ -155,7 +155,25 @@ You can get a token from the sample Asgardeo app or using the webapp-template it
     port = 3306
 ```
 
+- **`modules/authorization/tests/Config.toml`**: use exactly these role values, since the tests' tokens carry the groups `test-sales-admin` and `test-sales-team`. The JWKS URL is never called by the tests.
+
+```toml
+    [meet_app.authorization.authorizedRoles]
+    SALES_TEAM = "test-sales-team"
+    SALES_ADMIN = "test-sales-admin"
+    [meet_app.authorization.authConfig]
+    JWTIssuer = "test-issuer"
+    JWKSEndPoint = "http://127.0.0.1:1/jwks"
+```
+
 Run one module's tests with, for example, `bal test --tests "meet_app.driveservice:*"`.
+
+## Account purge API
+
+When a customer's Account is deleted in Salesforce, another system (or a Sales admin) calls
+`POST /accounts/{accountId}/purge` on the internal account purge listener (port 9096) to erase
+that customer's recordings, transcripts, smart notes and MEDDPICC data. See
+[docs/account-purge-api.md](docs/account-purge-api.md) for the contract and an example loop.
 
 ## Important<sup style="color:red">\*</sup>
 

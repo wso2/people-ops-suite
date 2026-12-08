@@ -61,3 +61,13 @@ public isolated function toDbDateTime(string? rfc3339) returns string? {
 }
 
 isolated function twoDigits(int n) returns string => n < 10 ? string `0${n}` : n.toString();
+
+# The meeting id an insert-or-update of a meeting row wrote. 0 when nothing was written,
+# because the meeting's space was purged (MeetApp V8).
+#
+# + result - The write's result
+# + return - The meeting id, or 0
+isolated function writtenMeetingId(sql:ExecutionResult result) returns int {
+    string|int? id = result.lastInsertId;
+    return id is int ? id : 0;
+}
