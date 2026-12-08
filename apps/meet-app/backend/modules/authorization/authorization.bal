@@ -173,3 +173,62 @@ public isolated function authorizeServiceCaller(string? authorization, readonly 
     return error(string `Service token from a client that is not allowed (azp=${payload["azp"].toString()}, `
             + string `client_id=${payload["client_id"].toString()}).`);
 }
+
+# The Choreo backend JWT validator WITHOUT the audience check, for internal endpoints that
+# admit both service callers and admins. The audience lists the web apps' client ids, which a
+# service caller's token does not carry; those endpoints restrict callers by client id or
+# group instead (`authorizeAdminOrService`).
+final readonly & jwt:ValidatorConfig gatewayValidatorAnyAudience = {
+    issuer: authConfig.JWTIssuer,
+    clockSkew: 60d,
+    signatureConfig: {
+        jwksConfig: {url: authConfig.JWKSEndPoint}
+    }
+};
+
+# The token was missing, malformed or did not validate.
+public type CallerUnauthenticated distinct error;
+
+# The token is valid but its caller is neither an allowed service nor a SALES_ADMIN.
+public type CallerForbidden distinct error;
+
+# Authorizes a caller of an internal endpoint behind Choreo's gateway security, from the
+# backend JWT the gateway passes in `x-jwt-assertion`. Two kinds of caller are admitted:
+# a service, whose `azp` or `client_id` is in `allowedClients`, and a person in SALES_ADMIN.
+#
+# + assertion - The `x-jwt-assertion` header value, if any
+# + allowedClients - OAuth2 client ids of the services allowed to call
+# + return - Who is calling (`client:<id>` or the admin's email), or why they were refused
+public isolated function authorizeAdminOrService(string? assertion, readonly & string[] allowedClients)
+        returns string|CallerUnauthenticated|CallerForbidden {
+    if assertion is () || assertion.trim() == "" {
+        return error CallerUnauthenticated("Missing invoker info header.");
+    }
+    jwt:Payload|jwt:Error payload = jwt:validate(assertion, gatewayValidatorAnyAudience);
+    if payload is jwt:Error {
+        return error CallerUnauthenticated("JWT validation failed.", payload);
+    }
+    return adminOrServiceCaller(payload, allowedClients);
+}
+
+# Decides, from a validated token's claims, whether its caller is an allowed service or a
+# SALES_ADMIN. A service is matched first: a client-credentials token has no groups.
+#
+# + payload - The validated token's claims
+# + allowedClients - OAuth2 client ids of the services allowed to call
+# + return - `client:<id>` for a service, the admin's email for a person, or CallerForbidden
+isolated function adminOrServiceCaller(jwt:Payload payload, readonly & string[] allowedClients)
+        returns string|CallerForbidden {
+    foreach string claim in ["azp", "client_id"] {
+        anydata value = payload[claim];
+        if value is string && allowedClients.indexOf(value) != () {
+            return string `client:${value}`;
+        }
+    }
+    CustomJwtPayload|error user = payload.cloneWithType(CustomJwtPayload);
+    if user is CustomJwtPayload && checkPermissions([authorizedRoles.SALES_ADMIN], user.groups) {
+        return user.email;
+    }
+    return error CallerForbidden(string `Caller is neither an allowed service nor a Sales admin `
+            + string `(azp=${payload["azp"].toString()}, client_id=${payload["client_id"].toString()}).`);
+}
