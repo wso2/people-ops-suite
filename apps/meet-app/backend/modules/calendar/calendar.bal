@@ -102,8 +102,7 @@ public isolated function createCalendarEvent(CreateCalendarEventRequest createCa
         return createCalendarEventResponse;
     }
 
-    json? errorResponseBody = check response.getJsonPayload();
-    return error(string `Status: ${response.statusCode}, Response: ${errorResponseBody.toJsonString()}`);
+    return responseError(response);
 }
 
 # Delete an event from the calendar.
@@ -122,8 +121,7 @@ public isolated function deleteCalendarEvent(string eventId , string creatorEmai
         return deleteCalendarEventResponse;
     }
 
-    json? errorResponseBody = check response.getJsonPayload();
-    return error(string `Status: ${response.statusCode}, Response: ${errorResponseBody.toJsonString()}`);
+    return responseError(response);
 }
 
 # Get an event from the calendar.
@@ -144,8 +142,7 @@ public isolated function getCalendarEventAttachments(string eventId, string crea
         return calendarEvent.attachments;
     }
 
-    json? errorResponseBody = check response.getJsonPayload();
-    return error(string `Status: ${response.statusCode}, Response: ${errorResponseBody.toJsonString()}`);
+    return responseError(response);
 }
 
 # Get a calendar event.
@@ -163,8 +160,7 @@ public isolated function getCalendarEvent(string eventId, string creatorEmail) r
         return calendarEvent;
     }
 
-    json? errorResponseBody = check response.getJsonPayload();
-    return error(string `Status: ${response.statusCode}, Response: ${errorResponseBody.toJsonString()}`);
+    return responseError(response);
 }
 
 # Get all instances of a recurring event.
@@ -202,6 +198,5 @@ public isolated function getEventInstances(string eventId, string creatorEmail) 
         return error("Unexpected instances payload shape");
     }
 
-    json? err = check response.getJsonPayload();
-    return error(string `Status: ${response.statusCode}, Response: ${err.toJsonString()}`);
+    return responseError(response);
 }

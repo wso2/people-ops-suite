@@ -26,8 +26,7 @@ public isolated function createMeet() returns error|string {
     string extractedMeetUri = check meetJsonPayload.id;
     return extractedMeetUri;
     }
-    json? errorResponseBody = check meetResponse.getJsonPayload();
-    return error(string `Status: ${meetResponse.statusCode}, Response: ${errorResponseBody.toJsonString()}`);
+    return responseError(meetResponse);
 }
 
 # Creates a Meet space on the Shared Account with auto-recording on, via CES -- the same
@@ -39,9 +38,7 @@ public isolated function createArmedMeet() returns string|error {
     http:Response response = check calendarClient->post(
             string `/meet/${calendarId}?recordingEnabled=true`, {});
     if response.statusCode != 200 && response.statusCode != 201 {
-        json|error errorResponseBody = response.getJsonPayload();
-        string detail = errorResponseBody is json ? errorResponseBody.toJsonString() : "<no JSON body>";
-        return error(string `Status: ${response.statusCode}, Response: ${detail}`);
+        return responseError(response);
     }
     json payload = check response.getJsonPayload();
     return payload.id.ensureType(string);
@@ -62,8 +59,7 @@ public isolated function attachRecording(string salesUser, string eventId, strin
     http:Response response = check calendarClient->post(
             string `/calendars/${salesUser}/events/${eventId}/attachments`, req);
     if response.statusCode != 200 {
-        json? errorResponseBody = check response.getJsonPayload();
-        return error(string `Status: ${response.statusCode}, Response: ${errorResponseBody.toJsonString()}`);
+        return responseError(response);
     }
 }
 
@@ -79,8 +75,7 @@ public isolated function watchCalendar(string webhookUrl, string channelId, stri
     req.setPayload({webhookUrl, channelId, token});
     http:Response response = check calendarClient->post(string `/calendars/${calendarId}/watch`, req);
     if response.statusCode != 200 && response.statusCode != 201 {
-        json? errorResponseBody = check response.getJsonPayload();
-        return error(string `Status: ${response.statusCode}, Response: ${errorResponseBody.toJsonString()}`);
+        return responseError(response);
     }
     json responseJson = check response.getJsonPayload();
     return responseJson.cloneWithType(WatchChannelResponse);
@@ -99,8 +94,7 @@ public isolated function watchCalendar(string webhookUrl, string channelId, stri
 public isolated function getEvent(string organizerEmail, string eventId) returns json|error {
     http:Response response = check calendarClient->get(string `/calendars/${organizerEmail}/events/${eventId}`);
     if response.statusCode != 200 {
-        json? errorResponseBody = check response.getJsonPayload();
-        return error(string `Status: ${response.statusCode}, Response: ${errorResponseBody.toJsonString()}`);
+        return responseError(response);
     }
     return response.getJsonPayload();
 }
@@ -116,8 +110,7 @@ public isolated function resolveSpaceName(string meetingCode) returns string|err
         json responseJson = check response.getJsonPayload();
         return responseJson.message.ensureType(string);
     }
-    json? errorResponseBody = check response.getJsonPayload();
-    return error(string `Status: ${response.statusCode}, Response: ${errorResponseBody.toJsonString()}`);
+    return responseError(response);
 }
 
 # Gets events that changed on the Shared Account's calendar since the last sync, via CES.
@@ -133,6 +126,5 @@ public isolated function getChangedEvents(string? syncToken) returns ChangedEven
         json responseJson = check response.getJsonPayload();
         return responseJson.cloneWithType(ChangedEventsResult);
     }
-    json? errorResponseBody = check response.getJsonPayload();
-    return error(string `Status: ${response.statusCode}, Response: ${errorResponseBody.toJsonString()}`);
+    return responseError(response);
 }
