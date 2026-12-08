@@ -22,6 +22,17 @@ isolated string lastArtifactsQuery = "";
 listener http:Listener mockDriveService = new (19098);
 
 service / on mockDriveService {
+    // Delete: "gone" is a file Drive no longer has, "locked" one the Shared Account cannot delete.
+    resource function delete files/[string fileId]() returns http:NoContent|http:NotFound|http:BadGateway {
+        if fileId == "gone" {
+            return <http:NotFound>{body: {message: "file not found in Drive"}};
+        }
+        if fileId == "locked" {
+            return <http:BadGateway>{body: {message: "failed to delete Drive file"}};
+        }
+        return http:NO_CONTENT;
+    }
+
     resource function get spaces/[string spaceId]/artifacts(string 'from, string to) returns json {
         lock {
             lastArtifactsQuery = string `${spaceId} ${'from} ${to}`;
@@ -92,4 +103,25 @@ function testResolveResponseRefusesUndeclaredField() {
     json unexpected = {spaceName: "spaces/s1", fileId: "f1", somethingNew: "x"};
     SmartNotesInfoResponse|error info = unexpected.cloneWithType();
     test:assertTrue(info is error);
+}
+
+@test:Config
+function testDeleteFileReportsDeleted() returns error? {
+    test:assertTrue(check deleteFile("f1"));
+}
+
+// A file Drive no longer has is not a failure: a purge that stopped part-way must be able to
+// run again over the files it already deleted.
+@test:Config
+function testDeleteFileTreatsNotFoundAsAlreadyGone() returns error? {
+    test:assertFalse(check deleteFile("gone"));
+}
+
+@test:Config
+function testDeleteFileReportsAFailedDelete() {
+    boolean|error deleted = deleteFile("locked");
+    test:assertTrue(deleted is error, "a file that is still there must not be reported deleted");
+    if deleted is error {
+        test:assertTrue(deleted.message().includes("502"));
+    }
 }

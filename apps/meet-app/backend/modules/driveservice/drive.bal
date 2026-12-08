@@ -212,6 +212,25 @@ public isolated function renameFile(string fileId, string name) returns error? {
     }
 }
 
+# Permanently deletes a Drive file the Shared Account owns (a recording, transcript or smart
+# notes), via drive-service. Drive skips the trash for this call: the file cannot be restored.
+#
+# + fileId - Drive file ID
+# + return - true if the file was deleted, false if Drive had no such file (already deleted),
+# or error if the delete failed
+public isolated function deleteFile(string fileId) returns boolean|error {
+    http:Response response = check driveServiceClient->delete(string `/files/${fileId}`);
+    if response.statusCode == http:STATUS_NO_CONTENT {
+        return true;
+    }
+    if response.statusCode == http:STATUS_NOT_FOUND {
+        return false;
+    }
+    json|error errorResponseBody = response.getJsonPayload();
+    return error(string `Status: ${response.statusCode}, Response: ${
+            errorResponseBody is json ? errorResponseBody.toJsonString() : "<no JSON body>"}`);
+}
+
 # Lists a transcript's timed entries, with speakers resolved.
 #
 # This is the structured form of the conversation -- who spoke, what they said, and when --
