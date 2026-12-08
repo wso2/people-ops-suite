@@ -416,3 +416,24 @@ public type PendingMeetingLink record {|
     string? linkedBy = ();
     string? updatedOn = ();
 |};
+
+# [Database] A meeting of a deleted Salesforce Account that has ended: a candidate for the
+# account purge. The three file ids are the pre-V6 columns on `meeting`, still read; a
+# meeting's later parts are in the part tables.
+#
+# + meetingId - Auto-increment meeting ID
+# + title - Title of the meeting
+# + startTime - Start time of the meeting (`yyyy-MM-dd HH:mm:ss`, UTC)
+# + opportunityId - Salesforce Opportunity Id the meeting is linked to, if any
+# + recordingFileId - Drive file ID of the recording, on the meeting row
+# + transcriptFileId - Drive file ID of the transcript, on the meeting row
+# + smartNotesFileId - Drive file ID of the smart notes, on the meeting row
+public type AccountPurgeCandidate record {|
+    int meetingId;
+    string title;
+    string startTime;
+    string? opportunityId;
+    string? recordingFileId;
+    string? transcriptFileId;
+    string? smartNotesFileId;
+|};

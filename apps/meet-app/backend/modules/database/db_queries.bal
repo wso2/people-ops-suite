@@ -1031,3 +1031,80 @@ isolated function deleteStalePendingMeetingLinksQuery(int days) returns sql:Para
     DELETE FROM pending_meeting_link
     WHERE updated_on < UTC_TIMESTAMP(6) - INTERVAL ${days} DAY
 `;
+
+# Build query to find a Salesforce Account's meetings that have ended, oldest id first, after a
+# cursor, for the account purge. Cancelled meetings are included: their rows still name the
+# customer. A meeting that has not ended yet is left out, since Meet may still be writing its
+# files.
+#
+# + accountId - Salesforce Account Id
+# + afterMeetingId - Only meetings with a larger id (the cursor)
+# + 'limit - Most rows to return
+# + return - sql:ParameterizedQuery - Select query for the meeting table
+isolated function getAccountPurgeCandidatesQuery(string accountId, int afterMeetingId, int 'limit)
+        returns sql:ParameterizedQuery =>
+`
+    SELECT
+        meeting_id AS meetingId,
+        title,
+        DATE_FORMAT(start_time, '%Y-%m-%d %H:%i:%s') AS startTime,
+        opportunity_id AS opportunityId,
+        drive_file_id AS recordingFileId,
+        transcript_file_id AS transcriptFileId,
+        smart_notes_file_id AS smartNotesFileId
+    FROM meeting
+    WHERE account_id = ${accountId}
+        AND end_time <= UTC_TIMESTAMP()
+        AND meeting_id > ${afterMeetingId}
+    ORDER BY meeting_id
+    LIMIT ${'limit}
+`;
+
+# Build query to count a Salesforce Account's meetings that have not ended yet, which the
+# account purge leaves in place.
+#
+# + accountId - Salesforce Account Id
+# + return - sql:ParameterizedQuery - Count query for the meeting table
+isolated function countAccountUpcomingMeetingsQuery(string accountId) returns sql:ParameterizedQuery =>
+`
+    SELECT COUNT(*) AS total
+    FROM meeting
+    WHERE account_id = ${accountId}
+        AND end_time > UTC_TIMESTAMP()
+`;
+
+# Build query to delete one of a Salesforce Account's meetings. The part tables' rows go with
+# it (ON DELETE CASCADE). The account is matched too, so an id can never delete another
+# customer's meeting.
+#
+# + meetingId - The meeting
+# + accountId - Salesforce Account Id the meeting must belong to
+# + return - sql:ParameterizedQuery - Delete query for the meeting table
+isolated function deleteAccountMeetingQuery(int meetingId, string accountId) returns sql:ParameterizedQuery =>
+`
+    DELETE FROM meeting
+    WHERE meeting_id = ${meetingId}
+        AND account_id = ${accountId}
+`;
+
+# Build query to read the Opportunity ids of a Salesforce Account's unmatched link choices.
+#
+# + accountId - Salesforce Account Id
+# + return - sql:ParameterizedQuery - Select query for the pending_meeting_link table
+isolated function getAccountPendingLinkOpportunitiesQuery(string accountId) returns sql:ParameterizedQuery =>
+`
+    SELECT DISTINCT opportunity_id AS opportunityId
+    FROM pending_meeting_link
+    WHERE account_id = ${accountId}
+        AND opportunity_id IS NOT NULL
+`;
+
+# Build query to delete a Salesforce Account's unmatched link choices.
+#
+# + accountId - Salesforce Account Id
+# + return - sql:ParameterizedQuery - Delete query for the pending_meeting_link table
+isolated function deleteAccountPendingLinksQuery(string accountId) returns sql:ParameterizedQuery =>
+`
+    DELETE FROM pending_meeting_link
+    WHERE account_id = ${accountId}
+`;

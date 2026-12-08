@@ -473,3 +473,57 @@ public isolated function deleteStalePendingMeetingLinks(int days) returns int|er
     sql:ExecutionResult result = check databaseClient->execute(deleteStalePendingMeetingLinksQuery(days));
     return result.affectedRowCount ?: 0;
 }
+
+# Fetches a batch of a Salesforce Account's ended meetings for the account purge.
+#
+# + accountId - Salesforce Account Id
+# + afterMeetingId - Only meetings with a larger id (the cursor)
+# + 'limit - Most meetings to return
+# + return - The meetings, oldest id first, or Error
+public isolated function fetchAccountPurgeCandidates(string accountId, int afterMeetingId, int 'limit)
+        returns AccountPurgeCandidate[]|error {
+    stream<AccountPurgeCandidate, error?> resultStream = databaseClient->query(
+            getAccountPurgeCandidatesQuery(accountId, afterMeetingId, 'limit));
+    return from AccountPurgeCandidate candidate in resultStream
+        select candidate;
+}
+
+# Counts a Salesforce Account's meetings that have not ended yet.
+#
+# + accountId - Salesforce Account Id
+# + return - The count, or Error
+public isolated function countAccountUpcomingMeetings(string accountId) returns int|error {
+    record {int total;} row = check databaseClient->queryRow(countAccountUpcomingMeetingsQuery(accountId));
+    return row.total;
+}
+
+# Deletes one of a Salesforce Account's meetings, with its recording, transcript and smart
+# notes rows.
+#
+# + meetingId - The meeting
+# + accountId - Salesforce Account Id the meeting must belong to
+# + return - True if the row was deleted, false if it was already gone, or Error
+public isolated function deleteAccountMeeting(int meetingId, string accountId) returns boolean|error {
+    sql:ExecutionResult result = check databaseClient->execute(deleteAccountMeetingQuery(meetingId, accountId));
+    return result.affectedRowCount == 1;
+}
+
+# Reads the Opportunity ids of a Salesforce Account's unmatched link choices.
+#
+# + accountId - Salesforce Account Id
+# + return - The Opportunity ids, or Error
+public isolated function fetchAccountPendingLinkOpportunities(string accountId) returns string[]|error {
+    stream<record {|string opportunityId;|}, error?> resultStream = databaseClient->query(
+            getAccountPendingLinkOpportunitiesQuery(accountId));
+    return from record {|string opportunityId;|} row in resultStream
+        select row.opportunityId;
+}
+
+# Deletes a Salesforce Account's unmatched link choices.
+#
+# + accountId - Salesforce Account Id
+# + return - How many were deleted, or Error
+public isolated function deleteAccountPendingLinks(string accountId) returns int|error {
+    sql:ExecutionResult result = check databaseClient->execute(deleteAccountPendingLinksQuery(accountId));
+    return result.affectedRowCount ?: 0;
+}
