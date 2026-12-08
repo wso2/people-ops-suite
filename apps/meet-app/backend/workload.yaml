@@ -1,0 +1,32 @@
+apiVersion: openchoreo.dev/v1alpha1
+metadata:
+  name: meet-app-backend
+endpoints:
+- name: endpoint-9095-20c
+  displayName: Endpoint 9095
+  port: 9095
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
+- name: calendar-watch-818
+  displayName: Calendar Watch
+  port: 9093
+  type: HTTP
+  basePath: /calendar-watch
+  visibility:
+  - external
+- name: meet-artifacts-7bc
+  displayName: Meet Artifacts
+  port: 9091
+  type: HTTP
+  basePath: /meet-artifacts
+  visibility:
+  - external
+- name: endpoint-9090-803
+  displayName: Endpoint 9090
+  port: 9090
+  type: HTTP
+  basePath: /
+  visibility:
+  - external
