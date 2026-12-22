@@ -55,6 +55,13 @@ dayjs.extend(timezone);
 dayjs.extend(isSameOrAfter);
 
 const RECURRENCE_FREQUENCIES = ["DAILY", "WEEKLY", "MONTHLY"] as const;
+
+// Our own mail domains: staff moved from wso2.com to choreolabs.com, and both are in use
+// until wso2.com is retired.
+const INTERNAL_EMAIL_DOMAINS = ["@wso2.com", "@choreolabs.com"];
+const isInternalEmail = (email: string) =>
+  INTERNAL_EMAIL_DOMAINS.some((domain) => email.trim().toLowerCase().endsWith(domain));
+
 type RecurrenceFrequencyCore = (typeof RECURRENCE_FREQUENCIES)[number];
 type RecurrenceFrequency = RecurrenceFrequencyCore | "";
 
@@ -139,10 +146,10 @@ const validationSchema = yup.object({
     })
     .test(
       "valid-internal-emails",
-      "Only @wso2.com emails allowed",
+      "Only @wso2.com or @choreolabs.com emails allowed",
       (value) =>
         !value ||
-        value.split(",").every((email) => yup.string().email().isValidSync(email) && email.endsWith("@wso2.com"))
+        value.split(",").every((email) => yup.string().email().isValidSync(email) && isInternalEmail(email))
     ),
   externalParticipants: yup
     .string()
@@ -157,8 +164,8 @@ const validationSchema = yup.object({
     )
     .test(
       "no-wso2-emails",
-      "External participants cannot have @wso2.com emails",
-      (value) => !value || !value.split(",").some((email) => email.trim().endsWith("@wso2.com"))
+      "External participants cannot have @wso2.com or @choreolabs.com emails",
+      (value) => !value || !value.split(",").some(isInternalEmail)
     ),
   isRecurring: yup.boolean().default(false),
   recurrenceFrequency: yup
@@ -708,7 +715,7 @@ function MeetingForm() {
             <TextField
               {...params}
               fullWidth
-              label="WSO2 Participants"
+              label="Choreo Labs Participants"
               id="internalParticipants"
               name="internalParticipants"
               onBlur={formik.handleBlur}

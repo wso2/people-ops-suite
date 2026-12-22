@@ -84,7 +84,7 @@ public type Meeting record {|
     string endTime;
     # Internal participants' email list
     string internalParticipants;
-    # External (non-wso2.com) attendees, comma-joined.
+    # External (not wso2.com or choreolabs.com) attendees, comma-joined.
     string? externalParticipants;
     # Meeting status (e.g., 'ACTIVE', 'CANCELLED')
     MeetingStatus meetingStatus;
@@ -201,8 +201,8 @@ public enum RecordingState {
 # + organizer - Email of the event organizer
 # + startTime - Event start time
 # + endTime - Event end time
-# + internalParticipants - wso2.com attendees, comma-joined
-# + externalParticipants - Non-wso2.com attendees, comma-joined
+# + internalParticipants - wso2.com and choreolabs.com attendees, comma-joined
+# + externalParticipants - Attendees on any other domain, comma-joined
 # + recordingState - Current processing state
 # + driveFileId - Drive file ID of the recording, once resolved
 # + opportunityId - Salesforce Opportunity ID this call was scheduled for, if any
@@ -241,8 +241,8 @@ public type MeetRecordingPayload record {|
 # + organizer - Email of the event organizer
 # + startTime - Event start time
 # + endTime - Event end time
-# + internalParticipants - wso2.com attendees, comma-joined
-# + externalParticipants - Non-wso2.com attendees, comma-joined
+# + internalParticipants - wso2.com and choreolabs.com attendees, comma-joined
+# + externalParticipants - Attendees on any other domain, comma-joined
 # + recordingState - Current processing state
 # + driveFileId - Drive file ID of the recording, if resolved yet
 # + opportunityId - Salesforce Opportunity ID this call was scheduled for, if any

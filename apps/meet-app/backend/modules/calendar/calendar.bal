@@ -30,16 +30,15 @@ public isolated function createCalendarEvent(CreateCalendarEventRequest createCa
         string creatorEmail, string? meetUri) returns CreateCalendarEventResponse|error {
 
     // Internal participants validation.
-    string:RegExp wso2EmailDomainRegex = re `(?i:^([a-z0-9_\-\.]+)@wso2\.com$)`;
     foreach string participant in createCalendarEventRequest.internalParticipants {
-        if !wso2EmailDomainRegex.isFullMatch(participant.trim()) {
-            return error(string `Invalid WSO2 participant email: ${participant}`);
+        if !isInternalEmail(participant.trim()) {
+            return error(string `Invalid internal participant email: ${participant}`);
         }
     }
 
     // External participants validation.
     foreach string participant in createCalendarEventRequest.externalParticipants {
-        if wso2EmailDomainRegex.isFullMatch(participant.trim()) {
+        if isInternalEmail(participant.trim()) {
             return error(string `Cannot add the internal participant, ${participant} as an external participant`);
         }
     }
@@ -204,4 +203,16 @@ public isolated function getEventInstances(string eventId, string creatorEmail) 
 
     json? err = check response.getJsonPayload();
     return error(string `Status: ${response.statusCode}, Response: ${err.toJsonString()}`);
+}
+
+# Our own mail domains: staff moved from wso2.com to choreolabs.com, and both are in use
+# until wso2.com is retired.
+final string:RegExp internalEmailRegex = re `(?i:^([a-z0-9_\-\.]+)@(wso2|choreolabs)\.com$)`;
+
+# Whether an email address is on one of our own domains (wso2.com or choreolabs.com).
+#
+# + email - The address to check
+# + return - True when the address is ours, false for anyone else
+public isolated function isInternalEmail(string email) returns boolean {
+    return internalEmailRegex.isFullMatch(email);
 }

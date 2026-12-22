@@ -34,7 +34,7 @@ public type Meeting record {|
     string endTime;
     # Internal participants' email list
     string internalParticipants;
-    # External (non-wso2.com) attendees, comma-joined. Null on meetings recorded before
+    # External (not wso2.com or choreolabs.com) attendees, comma-joined. Null on meetings recorded before
     # this was captured — distinct from a meeting that genuinely had none.
     string? externalParticipants;
     # Meeting status (e.g., 'ACTIVE', 'CANCELLED')

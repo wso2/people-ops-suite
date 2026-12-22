@@ -274,7 +274,6 @@ isolated function registerEventIfRelevant(json event) returns error? {
         attendees = attendeesResult;
     }
 
-    string:RegExp wso2EmailRegex = re `(?i:^([a-z0-9_\-\.]+)@wso2\.com$)`;
     string[] internalEmails = [];
     string[] externalEmails = [];
     foreach json attendee in attendees {
@@ -282,7 +281,7 @@ isolated function registerEventIfRelevant(json event) returns error? {
         if attendeeEmail == organizerEmail || attendeeEmail == sharedAccountEmail {
             continue;
         }
-        if wso2EmailRegex.isFullMatch(attendeeEmail) {
+        if calendar:isInternalEmail(attendeeEmail) {
             internalEmails.push(attendeeEmail);
         } else {
             externalEmails.push(attendeeEmail);

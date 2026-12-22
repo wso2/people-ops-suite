@@ -139,8 +139,8 @@ type MeetEventEnvelope record {
 # + organizer - Email of the event organizer
 # + startTime - Event start time
 # + endTime - Event end time
-# + internalParticipants - wso2.com attendees, comma-joined
-# + externalParticipants - Non-wso2.com attendees, comma-joined
+# + internalParticipants - wso2.com and choreolabs.com attendees, comma-joined
+# + externalParticipants - Attendees on any other domain, comma-joined
 type SeedRegistryRequest record {|
     string spaceName;
     string title;
@@ -327,7 +327,7 @@ isolated function processRecordingReady(string recordingName) returns error? {
     string[] internalEmails = tracked.internalParticipants.length() > 0
         ? commaSplit.split(tracked.internalParticipants).map(e => e.trim())
         : [];
-    // Grant Drive view access only to internal (wso2.com) people -- the organizer plus the
+    // Grant Drive view access only to internal (wso2.com, choreolabs.com) people -- the organizer plus the
     // internal participants. External participants are deliberately excluded: WSO2 blocks
     // sharing Drive files outside the org, so trying to grant them always failed, which kept
     // the recording marked FAILED and made Pub/Sub retry the whole thing forever (re-sharing
@@ -1066,7 +1066,7 @@ isolated function attachedFiles(database:PartKind kind, int meetingId, string? f
 
 # Finds the Salesforce Contact for the call by looking up the external attendees.
 #
-# Only external (non-wso2.com) attendees are tried: the internal ones are WSO2 staff, who
+# Only external (not wso2.com or choreolabs.com) attendees are tried: the internal ones are WSO2 staff, who
 # are Salesforce Users rather than Contacts of the customer account, so looking them up
 # would either miss or attach the wrong person. The first email that resolves wins --
 # Salesforce's activity model has room for exactly one `WhoId`, so there is nothing useful
