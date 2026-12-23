@@ -339,7 +339,7 @@ function MeetingHistory() {
       },
       {
         field: "internalParticipants",
-        headerName: "WSO2 Participants",
+        headerName: "Choreo Labs Participants",
         minWidth: 200,
         flex: 4,
       },
